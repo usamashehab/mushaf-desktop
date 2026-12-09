@@ -28,6 +28,7 @@ import { stringsFor } from './i18n.ts'
 import { MushafPage, SURAH_NAMES_FAMILY } from './MushafPage.tsx'
 import type { MoveKind, Platform, ReaderData } from './platform.ts'
 import { RecitationBar, useRecitation } from './Recitation.tsx'
+import { ReciteBar, useRecite, type WordMark } from './Recite.tsx'
 import { SearchBox } from './SearchBox.tsx'
 import { SidePanel, type PanelTab } from './SidePanel.tsx'
 import { rustle } from './sound.ts'
@@ -304,6 +305,29 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
 
   const recitation = useRecitation(platform.library, settings.reciter, () => toast(t.recitationFailed))
   const { heard } = recitation
+  const recite = useRecite(platform.recite, data, settings.reciteAlert)
+  const canRecite = platform.recite !== undefined && data.searchText !== undefined
+  // While reciting from memory, the page follows the reciter as it follows a recitation.
+  const isReciting = recite.phase === 'listening' || recite.phase === 'finishing'
+  const reciteWord = isReciting ? recite.at : undefined
+  const recitingAt = useMemo(
+    () => (reciteWord ? { surah: reciteWord.surah, ayah: reciteWord.ayah, word: reciteWord.position } : undefined),
+    [reciteWord],
+  )
+  const followed = heard ?? recitingAt
+  const markTitle = useCallback(
+    (mark: WordMark) =>
+      mark.mark === 'wrong' && mark.heard
+        ? t.reciteHeardAs(mark.heard)
+        : mark.mark === 'unclear' && mark.heard
+          ? t.reciteUnclearWord(mark.heard)
+          : mark.mark === 'missed'
+            ? t.reciteMissedWord
+            : mark.mark === 'hint'
+              ? t.reciteHintWord
+              : undefined,
+    [t],
+  )
 
   // Save a moment after the last change, not on every page turned.
   useEffect(() => {
@@ -450,7 +474,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     return { surah: word?.[0] ?? 1, ayah: word?.[1] ?? 1 }
   }
   const toggleRecitation = () => {
-    if (!platform.library) {
+    if (!platform.library || isReciting) {
       return
     }
     if (!recitation.isOn) {
@@ -462,14 +486,31 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     }
   }
 
-  // The recitation turns the page when the word heard is on the next one, and is where the reader is.
+  const startReciting = (ayah: AyahRef) => {
+    if (!canRecite) {
+      return
+    }
+    recitation.stop()
+    // Its page, with nothing picked out: the hidden words show where to begin.
+    open(data.meta.ayahPages[ayah.surah - 1]?.[ayah.ayah - 1] ?? settings.page)
+    void recite.start(ayah)
+  }
+  const toggleReciting = () => {
+    if (recite.phase === 'listening') {
+      recite.stop()
+    } else if (recite.phase === 'off' || recite.phase === 'done') {
+      startReciting(active ?? firstAyahHere())
+    }
+  }
+
+  // A recitation, or the reciter, turns the page when the word heard is on the next one.
   const following = useRef({ pages, isSpread, go, open, page: settings.page })
   following.current = { pages, isSpread, go, open, page: settings.page }
   useEffect(() => {
-    if (!heard) {
+    if (!followed) {
       return
     }
-    const page = pageOfWord.get(`${heard.surah}:${heard.ayah}:${heard.word ?? 1}`)
+    const page = pageOfWord.get(`${followed.surah}:${followed.ayah}:${followed.word ?? 1}`)
     const { pages: inView, isSpread: spread, go: turnPage, open: openPage, page: current } = following.current
     if (page === undefined || inView.includes(page)) {
       return
@@ -480,7 +521,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     } else {
       openPage(page)
     }
-  }, [heard, pageOfWord])
+  }, [followed, pageOfWord])
   useEffect(() => {
     if (heard) {
       update(current =>
@@ -530,6 +571,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
         f: toggleFocus,
         t: () => (panel === 'tafsir' ? setPanel(undefined) : platform.library && showTafsir(active ?? tafsirAyah ?? firstAyahHere())),
         p: toggleRecitation,
+        r: toggleReciting,
         b: toggleHere,
         i: () => togglePanel('surahs'),
         m: () => togglePanel('bookmarks'),
@@ -678,6 +720,8 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                       active={active}
                       bookmarks={bookmarksOn(settings, [page])}
                       heard={heard}
+                      markOf={recite.isOn ? recite.markOf : undefined}
+                      markTitle={markTitle}
                       onPickAyah={(ayah, x, y) => {
                         // A second click on the picked ayah lets it go.
                         if (active?.surah === ayah.surah && active.ayah === ayah.ayah) {
@@ -702,6 +746,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
         </div>
         <PageSlider page={settings.page} onPage={page => open(page)} />
         <RecitationBar recitation={recitation} />
+        <ReciteBar recite={recite} />
         {picked ? (
           <AyahMenu
             picked={picked}
@@ -716,9 +761,17 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                 : undefined
             }
             onListen={
-              platform.library
+              platform.library && !isReciting
                 ? () => {
                     void recitation.start(picked.ayah)
+                    setPicked(undefined)
+                  }
+                : undefined
+            }
+            onRecite={
+              canRecite && !isReciting
+                ? () => {
+                    startReciting(picked.ayah)
                     setPicked(undefined)
                   }
                 : undefined

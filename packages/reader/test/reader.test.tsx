@@ -16,6 +16,7 @@ import {
   type Platform,
   type ReaderData,
   type Recitation,
+  type ReciteBridge,
 } from '../src/index.ts'
 
 import layout from '../../../data/packs/qcf-v2/layout.json' with { type: 'json' }
@@ -588,5 +589,153 @@ describe('tafsir and recitation', () => {
     await wordOf('3:7')
     expect(new Set([...document.querySelectorAll<HTMLElement>('.mushaf-word.is-active')].map(word => word.dataset['ayah']))).toEqual(new Set(['3:7']))
     expect(screen.getByText(/توقفت عند/)).toBeInTheDocument()
+  })
+})
+
+describe('reciting from memory', () => {
+  /** The ayah's words on the page, in order, without its end marker. */
+  const wordsOf = (ayah: string) => [...document.querySelectorAll<HTMLElement>(`.mushaf-word[data-ayah="${ayah}"]:not(.mushaf-end)`)]
+
+  /** A mic and model that hear what the test says. */
+  const fakeRecite = (ready = true) => {
+    const heard = new Set<(text: string) => void>()
+    const hearing = new Set<(text: string) => void>()
+    const ended = new Set<(error: string | null) => void>()
+    const subscribe =
+      <T,>(set: Set<T>) =>
+      (listener: T) => {
+        set.add(listener)
+
+        return () => {
+          set.delete(listener)
+        }
+      }
+    const bridge = {
+      model: vi.fn(async () => ({ ready, size: 175_209_680 })),
+      download: vi.fn(async (onProgress: (bytes: number, total: number) => void) => {
+        onProgress(50, 100)
+        ready = true
+      }),
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {
+        setTimeout(() => ended.forEach(listener => listener(null)), 0)
+      }),
+      onHeard: subscribe(heard),
+      onHearing: subscribe(hearing),
+      onLevel: () => () => {},
+      onEnded: subscribe(ended),
+      chime: vi.fn(),
+    } satisfies ReciteBridge
+
+    return {
+      bridge,
+      hear: (text: string) => act(() => heard.forEach(listener => listener(text))),
+      hearSoFar: (text: string) => act(() => hearing.forEach(listener => listener(text))),
+    }
+  }
+
+  const reciteFrom = async (ayah: string) => {
+    await waitFor(() => expect(wordsOf(ayah).length).toBeGreaterThan(0))
+    fireEvent.click(wordsOf(ayah)[0] as HTMLElement)
+    fireEvent.click(screen.getByRole('menuitem', { name: /سمِّع من حفظك/ }))
+  }
+
+  test('the text hides from the ayah on, and each word shows as it is heard: right, wrong or missed', async () => {
+    const { bridge, hear } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+    // The mic open, nothing heard yet: the moment to begin, said plainly.
+    await waitFor(() => expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('ابدأ الآن: التسميع من'))
+    expect(wordsOf('67:1').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+
+    // "وخلق" said for "وهو".
+    hear('تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَخَلَقَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ')
+    const first = wordsOf('67:1')
+    expect(first.slice(0, 4).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
+    expect(first[4]).toHaveClass('is-recite-wrong')
+    expect(first[4]).toHaveAttribute('title', 'سُمع: وخلق')
+    expect(screen.getByRole('region', { name: 'التسميع' })).not.toHaveTextContent('ابدأ الآن')
+    expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+
+    // "ليبلوكم" left out.
+    hear('الذي خلق الموت والحياة أيكم أحسن عملا وهو العزيز الغفور')
+    const second = wordsOf('67:2')
+    expect(second[4]).toHaveClass('is-recite-missed')
+    expect(second[5]).toHaveClass('is-recite-ok')
+    expect(wordsOf('67:3').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+
+    // Stopped, it says how it went and shows the rest of the text again.
+    fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
+    expect(bridge.stop).toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('سمّعت إلى'))
+    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('خطأ ١')
+    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('فائت ١')
+    expect(wordsOf('67:3').some(word => word.classList.contains('is-recite-hidden'))).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }))
+    expect(screen.queryByRole('region', { name: 'التسميع' })).not.toBeInTheDocument()
+    expect(document.querySelector('[class*="is-recite-"]')).toBeNull()
+  })
+
+  test('words heard right show as they are said, before the pause; one cut off waits', async () => {
+    const { bridge, hear, hearSoFar } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+    const first = () => wordsOf('67:1').map(word => (word.classList.contains('is-recite-ok') ? 'ok' : 'hidden'))
+
+    hearSoFar('تبارك الذي بيده الم')
+    expect(first().slice(0, 4)).toEqual(['ok', 'ok', 'ok', 'hidden'])
+    hearSoFar('تبارك الذي بيده الملك وهو على')
+    expect(first().slice(0, 7)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'hidden'])
+
+    // At the pause, the whole of it.
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    expect(first().every(grade => grade === 'ok')).toBe(true)
+    // Recited right, there is nothing to alert.
+    expect(document.querySelector('.recite-alert')).toBeNull()
+    expect(bridge.chime).not.toHaveBeenCalled()
+  })
+
+  test('another ayah said in place of the next shows its first word, until it is said', async () => {
+    const { bridge, hear } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    hear('قل هو الله أحد الله الصمد')
+    const second = wordsOf('67:2')
+    expect(second[0]).toHaveClass('is-recite-hint')
+    expect(second.slice(1).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('ليست هذه الآية، أولها: «الذي»')
+    expect(document.querySelector('.recite-alert')).not.toBeNull()
+    // Sounded by the app, as the page may not sound outside a click.
+    expect(bridge.chime).toHaveBeenCalledTimes(1)
+
+    hear('الذي خلق الموت والحياة')
+    expect(wordsOf('67:2')[0]).toHaveClass('is-recite-ok')
+    expect(document.querySelector('.is-recite-hint')).toBeNull()
+  })
+
+  test('the first time, the model downloads before the mic opens', async () => {
+    const { bridge } = fakeRecite(false)
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    const download = await screen.findByRole('button', { name: /حمِّل/ })
+    expect(bridge.start).not.toHaveBeenCalled()
+    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('١٦٧ م.ب')
+    fireEvent.click(download)
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+    expect(bridge.download).toHaveBeenCalled()
+  })
+
+  test('without a mic to hear, there is no reciting to offer', async () => {
+    render(<Reader data={data} platform={platform()} settings={{ page: 562, spread: 'single' }} />)
+    await waitFor(() => expect(wordsOf('67:1').length).toBeGreaterThan(0))
+    fireEvent.click(wordsOf('67:1')[0] as HTMLElement)
+    expect(screen.queryByRole('menuitem', { name: /سمِّع/ })).not.toBeInTheDocument()
   })
 })

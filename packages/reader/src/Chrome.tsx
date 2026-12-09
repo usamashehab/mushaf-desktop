@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { addBookmark, currentStreak, findBookmark, localDay, pagesToday, removeBookmark, type AyahRef } from '@mushaf/core'
-import { BookOpenText, Bookmark, BookmarkMinus, Copy, Headphones } from 'lucide-react'
+import { BookOpenText, Bookmark, BookmarkMinus, Copy, Headphones, Mic } from 'lucide-react'
 
 import { useReader } from './context.tsx'
 
@@ -27,10 +27,12 @@ interface AyahMenuProps {
   /** Where the platform has a library: read the ayah's tafsir, hear it recited. */
   onTafsir?: (() => void) | undefined
   onListen?: (() => void) | undefined
+  /** Where the platform can hear the reader: recite from this ayah from memory. */
+  onRecite?: (() => void) | undefined
 }
 
 /** What can be done with a clicked ayah: bookmark it, copy it, read its tafsir, hear it. */
-export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen }: AyahMenuProps) {
+export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen, onRecite }: AyahMenuProps) {
   const { data, settings, update, t, n, surahName, toast } = useReader()
   const menu = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState({ left: picked.x, top: picked.y + 14 })
@@ -110,6 +112,13 @@ export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen }: Ayah
           <Headphones size={16} />
           {t.listen}
           <kbd>P</kbd>
+        </button>
+      ) : null}
+      {onRecite ? (
+        <button type="button" role="menuitem" onClick={onRecite}>
+          <Mic size={16} />
+          {t.reciteFromHere}
+          <kbd>R</kbd>
         </button>
       ) : null}
     </div>

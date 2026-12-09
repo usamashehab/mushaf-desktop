@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import type { Settings } from '@mushaf/core'
-import type { AgentAlert, AgentSession, AgentsBridge, Integration, Platform } from '@mushaf/reader'
+import type { AgentAlert, AgentSession, AgentsBridge, Integration, Platform, ReciteBridge } from '@mushaf/reader'
 
 import { extraFontPath, pageFontPath, type FontFile } from './fonts.ts'
 import { quranComLibrary } from './library.ts'
@@ -43,6 +43,26 @@ const agents: AgentsBridge = {
   setIntegration: (id, on) => invoke<Integration>('integrations_set', { id, on }),
 }
 
+// Reciting from memory: the mic and the speech model live on the app's side.
+const recite: ReciteBridge = {
+  model: () => invoke<{ ready: boolean; size: number }>('recite_model'),
+  download: async onProgress => {
+    const stop = await listen<{ bytes: number; total: number }>('recite-model-progress', event => onProgress(event.payload.bytes, event.payload.total))
+    try {
+      await invoke('download_recite_model')
+    } finally {
+      stop()
+    }
+  },
+  start: () => invoke('recite_start'),
+  stop: () => invoke('recite_stop'),
+  chime: () => void invoke('recite_chime'),
+  onHeard: listener => on<string>('recite-heard', listener),
+  onHearing: listener => on<string>('recite-hearing', listener),
+  onLevel: listener => on<number>('recite-level', listener),
+  onEnded: listener => on<string | null>('recite-ended', listener),
+}
+
 /** The reader in the desktop app: fonts from the app's data folder, settings in its config folder. */
 export const tauriPlatform: Platform = {
   pageFont: (pack, page) => `${FONTS}/${pageFontPath(pack, page)}`,
@@ -51,6 +71,7 @@ export const tauriPlatform: Platform = {
   saveSettings: (settings: Settings) => invoke('save_settings', { settings }),
   agents,
   library: quranComLibrary(),
+  recite,
 }
 
 export interface DownloadProgress {

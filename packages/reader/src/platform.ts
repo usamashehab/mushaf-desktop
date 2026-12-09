@@ -17,6 +17,43 @@ export interface Platform {
   agents?: AgentsBridge
   /** Tafsir, translation and recitation, where the platform can reach them. */
   library?: Library
+  /** Hearing the reader recite from memory, where the platform has a mic and the model. */
+  recite?: ReciteBridge
+}
+
+/**
+ * Where the reader's recitation is heard: a speech model tuned to the Quran, on this
+ * computer. It writes down what it hears, a stretch at a time; the reader compares
+ * that with the Mushaf. Each `on…` returns its unsubscribe.
+ */
+export interface ReciteBridge {
+  /** Whether the speech model is downloaded, and its size in bytes. */
+  model(): Promise<{ ready: boolean; size: number }>
+  /** Downloads the model once, telling how far it has got. */
+  download(onProgress: (bytes: number, total: number) => void): Promise<void>
+  /** Opens the mic and starts hearing. */
+  start(): Promise<void>
+  /** Closes the mic; what was said last is still heard, then `onEnded`. */
+  stop(): Promise<void>
+  /**
+   * Plays the quiet sound of a mistake, where the page itself may not sound outside a
+   * click. Without it, the page plays the sound.
+   */
+  chime?(): void
+  /**
+   * A stretch of the recital as the model wrote it, ended by a pause; a word it was not
+   * sure of has "؟" after it. Empty if nothing was made out.
+   */
+  onHeard(listener: (text: string) => void): Unlisten
+  /**
+   * What has been said of the stretch going on, so far, heard every second or two
+   * before the pause that ends it. `onHeard` takes its place when that comes.
+   */
+  onHearing?(listener: (text: string) => void): Unlisten
+  /** The mic's loudness, 0 to 1, a few times a second. */
+  onLevel(listener: (level: number) => void): Unlisten
+  /** The last of it has been heard; with what went wrong, if something did. */
+  onEnded(listener: (error: string | null) => void): Unlisten
 }
 
 /** A tafsir's passage on an ayah. Some explain several ayahs together. */

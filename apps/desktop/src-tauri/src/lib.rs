@@ -1,5 +1,6 @@
 mod agents;
 mod fonts;
+mod recite;
 mod settings;
 mod tray;
 
@@ -23,6 +24,7 @@ pub fn run() {
             let handle = app.handle();
             let stored = settings::read(handle);
             app.manage(agents::Agents::new(&stored, tray::load_pause(handle)));
+            app.manage(recite::Recite::default());
             let has_tray = tray::create(handle);
             if let Some(window) = app.get_webview_window("main") {
                 if has_tray {
@@ -53,7 +55,17 @@ pub fn run() {
             agents::pause_alerts,
             agents::integrations_status,
             agents::integrations_set,
+            recite::model::recite_model,
+            recite::model::download_recite_model,
+            recite::recite_start,
+            recite::recite_stop,
+            recite::chime::recite_chime,
         ])
-        .run(tauri::generate_context!())
-        .expect("Mushaf could not start");
+        .build(tauri::generate_context!())
+        .expect("Mushaf could not start")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                recite::shut_down(app);
+            }
+        });
 }

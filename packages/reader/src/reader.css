@@ -31,6 +31,7 @@
   --mark-green: #2f8f6b;
   --mark-blue: #3b78c2;
   --mark-rose: #c4556e;
+  --mark-amber: #d47a1c;
   --mark-violet: #7d5bbf;
   --ui: 'IBM Plex Sans Arabic', system-ui, 'Segoe UI', 'Noto Sans Arabic', sans-serif;
 
@@ -1326,6 +1327,210 @@
   white-space: nowrap;
 }
 
+/* ───────────── Reciting from memory ───────────── */
+
+.recite-bar {
+  position: fixed;
+  z-index: 41;
+  bottom: 58px;
+  inset-inline-end: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(460px, calc(100vw - 36px));
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow);
+  animation: panel-in 160ms ease-out;
+}
+
+.reader.is-calm .recite-bar:not(:focus-within) {
+  opacity: 0.55;
+  transition: opacity 600ms ease;
+}
+
+/* The mic, with a ring that swells as the reciter is heard. */
+.recite-mic {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--muted);
+  box-shadow: 0 0 0 calc(var(--level, 0) * 6px) var(--accent-soft);
+  transition: box-shadow 90ms linear;
+}
+
+/* A mistake heard: a soft ring fades out from the mic, once. */
+.recite-mic {
+  position: relative;
+}
+
+.recite-alert {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: recite-alert 0.6s ease-out 3 forwards;
+}
+
+@keyframes recite-alert {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--mark-rose) 70%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 16px transparent;
+  }
+}
+
+/* And the bar glows rose a moment. */
+.recite-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: recite-flash 1.8s ease-out forwards;
+}
+
+@keyframes recite-flash {
+  0%,
+  20% {
+    background: color-mix(in srgb, var(--mark-rose) 22%, transparent);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mark-rose) 60%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recite-alert {
+    display: none;
+  }
+}
+
+.recite-mic.is-live {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* The mic just opened, nothing heard yet: it beats, to say "begin now". */
+.recite-mic.is-ready {
+  animation: recite-ready 1s ease-in-out infinite;
+}
+
+@keyframes recite-ready {
+  50% {
+    box-shadow: 0 0 0 7px var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recite-mic.is-ready {
+    animation: none;
+  }
+}
+
+.recite-counts {
+  display: flex;
+  gap: 10px;
+}
+
+.recite-counts .is-ok {
+  color: var(--accent);
+}
+
+.recite-counts .is-wrong {
+  color: var(--mark-rose);
+}
+
+.recite-counts .is-missed {
+  color: var(--mark-rose);
+}
+
+.recite-counts .is-unclear {
+  color: var(--mark-amber);
+}
+
+.recite-hint {
+  color: var(--mark-rose);
+  font-size: 12px;
+}
+
+.recite-stray {
+  color: var(--mark-rose);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.recite-setup,
+.recite-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 2px 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.recite-setup > span,
+.recite-summary > span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.recite-summary .recite-counts {
+  font-size: 12px;
+}
+
+.recite-error {
+  color: var(--mark-rose);
+  overflow-wrap: anywhere;
+}
+
+.recite-progress {
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.recite-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 200ms;
+}
+
+.recite-percent {
+  min-width: 42px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.reader .recite-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--paper);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .ayah-menu kbd {
   margin-inline-start: auto;
   padding: 0 5px;
@@ -1524,6 +1729,51 @@
 
 .mushaf-word.is-heard {
   background: var(--gold-soft);
+}
+
+/* Reciting from memory: words not reached yet are hidden, leaving the line's shape;
+   reached, a mistake stands out and a missed word is marked under. */
+.mushaf-word.is-recite-hidden {
+  color: transparent;
+  background: color-mix(in srgb, var(--quran-ink) 6%, transparent);
+}
+
+.mushaf-word.is-recite-wrong {
+  color: var(--mark-rose);
+  background: color-mix(in srgb, var(--mark-rose) 14%, transparent);
+}
+
+.mushaf-word.is-recite-missed {
+  color: var(--mark-rose);
+  box-shadow: inset 0 -0.08em 0 var(--mark-rose);
+}
+
+/* Another text heard in its place: the word to say, shown as a hint. */
+.mushaf-word.is-recite-hint {
+  color: var(--mark-rose);
+  background: color-mix(in srgb, var(--mark-rose) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mark-rose) 55%, transparent);
+  animation: recite-hint 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes recite-hint {
+  from {
+    background: color-mix(in srgb, var(--mark-rose) 6%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mushaf-word.is-recite-hint {
+    animation: none;
+  }
+}
+
+/* Heard, but not clearly enough to say right or wrong: underlined in amber, to check,
+   calmer than a mistake's rose. */
+.mushaf-word.is-recite-unclear {
+  text-decoration: underline dotted var(--mark-amber);
+  text-decoration-thickness: 0.06em;
+  text-underline-offset: 0.25em;
 }
 
 .mushaf-surah-header {

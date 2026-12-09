@@ -5,6 +5,7 @@ import { juzLabel, pageInfo, quarterLabel, toArabicDigits, type AyahRef, type Bo
 import { isFontReady, loadFont } from './fonts.ts'
 import { LINE_PITCH, PAGE_BOX, textWidthEm } from './geometry.ts'
 import type { Platform, ReaderData } from './platform.ts'
+import type { WordMark } from './Recite.tsx'
 
 export const SURAH_NAMES_FAMILY = 'mushaf-surah-names'
 
@@ -55,10 +56,14 @@ interface PageProps {
   bookmarks?: Bookmark[]
   /** The ayah being recited, and the word heard in it by position. */
   heard?: { surah: number; ayah: number; word: number | undefined } | undefined
+  /** While reciting from memory: each word hidden until reached, then how it was recited. */
+  markOf?: ((surah: number, ayah: number, position: number) => WordMark | undefined) | undefined
+  /** A word's title when it is wrong or missed. */
+  markTitle?: ((mark: WordMark) => string | undefined) | undefined
 }
 
 /** One Mushaf page, drawn with its own font so every line matches the print. */
-export function MushafPage({ data, platform, page, fontSize, active, onPickAyah, loadingText, bookmarks = [], heard }: PageProps) {
+export function MushafPage({ data, platform, page, fontSize, active, onPickAyah, loadingText, bookmarks = [], heard, markOf, markTitle }: PageProps) {
   const ready = usePageFont(data, platform, page)
   const [hover, setHover] = useState<string>()
   const lines = data.layout.pages[page - 1]?.lines ?? []
@@ -91,6 +96,7 @@ export function MushafPage({ data, platform, page, fontSize, active, onPickAyah,
     const [s, a, position, code, text, kind] = w
     const key = `${s}:${a}`
     const marked = markedAyahs.get(key)
+    const recited = kind === 0 ? markOf?.(s, a, position) : undefined
     const classes = [
       'mushaf-word',
       kind === 1 ? 'mushaf-end' : '',
@@ -99,6 +105,7 @@ export function MushafPage({ data, platform, page, fontSize, active, onPickAyah,
       marked ? 'is-marked' : '',
       key === heardKey ? 'is-recited' : '',
       key === heardKey && position === heard?.word ? 'is-heard' : '',
+      recited ? `is-recite-${recited.mark}` : '',
     ]
 
     return (
@@ -108,7 +115,8 @@ export function MushafPage({ data, platform, page, fontSize, active, onPickAyah,
         data-ayah={key}
         data-text={text}
         data-color={marked}
-        aria-label={text}
+        aria-label={recited?.mark === 'hidden' ? undefined : text}
+        title={recited ? markTitle?.(recited) : undefined}
         onMouseEnter={() => setHover(key)}
         onMouseLeave={() => setHover(undefined)}
         onClick={event => onPickAyah({ surah: s, ayah: a }, event.clientX, event.clientY)}

@@ -125,7 +125,9 @@ have no hook for a task you stop with Esc, so the app reads the file's last line
 most 64 KB) to notice one. Nothing leaves your computer: the app and the hooks talk over
 a local socket only you can open. The one exception is what you ask for yourself:
 opening an ayah's tafsir, or listening to a recitation, fetches that ayah's tafsir, or that
-surah's audio, from [Quran.com](https://quran.com); nothing else goes with the request. So that a restart doesn't lose track of the agents at
+surah's audio, from [Quran.com](https://quran.com); nothing else goes with the request.
+Reciting from memory is heard on your computer only: the mic's sound goes to the model
+in the app and nowhere else, and none of it is kept. So that a restart doesn't lose track of the agents at
 work, the app keeps them in `~/.mushaf/sessions.json`, and while it isn't running the hooks
 keep a finishing task's event in `~/.mushaf/missed.jsonl`; both hold only the fields above.
 
@@ -173,6 +175,19 @@ al-Sunnah rely on. Ibn Kathir sometimes explains several ayahs together; the pan
 **Listen** recites from that ayah on, surah after surah. Each word is lit as it is
 recited, and the page turns with the recitation. Pause or stop it in the corner.
 
+**Recite from memory** (desktop app) hides the text from that ayah to the end of the surah
+and listens as you recite. Begin when the bar says to: the mic is open then. Each word
+comes back as you reach it: in plain ink when right, in rose when you said another word
+(hover it to see what was heard), underlined in rose when you skipped it, and underlined
+with amber dots when the model could not make it out clearly enough to say. Say another
+ayah in place of the next, and the word you should have said shows as a hint. A quiet
+sound marks each mistake (the bell in the bar turns it off). The page turns as you go.
+Pause between ayahs as you normally would: each pause sends what you just recited to be
+checked. Stop in the corner to see how it went. The first time, the app downloads the
+recitation model (167 MB) once. After that
+it runs offline, and your voice is never recorded or sent anywhere. It checks the words
+only, not tajweed or harakat. The isti'adha and basmala before you start are ignored.
+
 Type in the search box to search the
 Quran's text, or to go somewhere: `50` (a page), `2:255` (an ayah), `البقرة` or
 `Al-Baqarah` (a surah).
@@ -188,6 +203,7 @@ Quran's text, or to go somewhere: `50` (a page), `2:255` (an ayah), `البقر�
 | F | Focus mode on or off |
 | T | Tafsir of the ayah picked (or the first on the page) |
 | P | Listen from the ayah picked; pause and go on |
+| R | Recite from memory from the ayah picked (or the first on the page); stop |
 | B | Bookmark this place |
 | M | The bookmarks |
 | I | The index of surahs and juz |
@@ -345,7 +361,8 @@ Pushing a `v*` tag builds all the installers on GitHub (`.github/workflows/relea
 ### Work on the code
 
 ```
-apps/desktop/       the app: the reader in a Tauri shell (src-tauri/: fonts, settings, agents, tray)
+apps/desktop/       the app: the reader in a Tauri shell (src-tauri/: fonts, settings, agents, tray,
+                    recite: the mic and the speech model)
 packages/core/      platform-free logic: data types, go to ("2:255", "البقرة", "juz 3"), settings
 packages/packs/     Mushaf packs: the manifest a style of Mushaf is described by
 packages/reader/    the reader: React components that draw exact pages, no platform code
@@ -368,11 +385,19 @@ cargo test --workspace
 pnpm build-data                         # rebuild data/ (downloads ~95 MB into .cache/ the first time)
 pnpm dev                                # the reader in a browser at http://127.0.0.1:5173
                                         # (needs build-data's fonts in .cache/; add ?agents=demo
-                                        # for the agents' banner, chip and settings)
+                                        # for the agents' banner, chip and settings, and
+                                        # ?recite=demo for reciting from memory, scripted)
 pnpm --dir apps/desktop exec tauri dev  # the desktop app, reloading as you edit
 pnpm test:visual                        # screenshots and overflow checks
                                         # (first: pnpm exec playwright install chromium webkit)
 ```
+
+Building the app compiles [whisper.cpp](https://github.com/ggml-org/whisper.cpp), which
+needs CMake (`brew install cmake`, or your system's package), and on Linux the ALSA headers
+(`libasound2-dev`) for the mic. To try reciting from memory in `tauri dev` without the
+download, set `MUSHAF_RECITE_MODEL` to a converted model file. `cargo test -p mushaf-desktop
+hears_a_recording -- --ignored --nocapture` runs a recording (`RECITE_PCM`, raw 16 kHz mono
+f32) through the model window by window.
 
 The data build fails without writing anything when the data doesn't add up: 604 pages,
 6236 ayahs in reading order, every glyph code present in its page font, no line
@@ -391,6 +416,10 @@ the reason.
   Saheeh International translation, through the [Quran.com API](https://api-docs.quran.foundation).
 - Recitations and each word's timing: [Quran.com](https://quran.com) and
   [QuranicAudio](https://quranicaudio.com).
+- Reciting from memory:
+  [whisper-small-ar-quran-mix-norm](https://huggingface.co/deepdml/whisper-small-ar-quran-mix-norm)
+  by deepdml (Apache-2.0), converted to GGML for
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT).
 
 ## License
 

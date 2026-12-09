@@ -62,6 +62,8 @@ export interface Settings {
   reciter: ReciterId
   /** A soft rustle as a page turns. */
   pageSound: boolean
+  /** While reciting from memory, a quiet sound at a mistake: a word wrong, left out, or another ayah said. */
+  reciteAlert: boolean
   /** 1 fits the page to the window. */
   zoom: number
   spread: Spread
@@ -99,6 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tafsir: null,
   reciter: 'alafasy',
   pageSound: false,
+  reciteAlert: true,
   zoom: 1,
   spread: 'auto',
   language: 'ar',
@@ -216,6 +219,7 @@ export function migrateSettings(stored: unknown): Settings {
     tafsir: TAFSIR_IDS.includes(raw['tafsir'] as TafsirId) ? (raw['tafsir'] as TafsirId) : null,
     reciter: pick(raw['reciter'], RECITERS, d.reciter),
     pageSound: boolean(raw['pageSound'], d.pageSound),
+    reciteAlert: boolean(raw['reciteAlert'], d.reciteAlert),
     zoom: number(raw['zoom'], d.zoom, 0.5, 3),
     spread: pick(raw['spread'], ['auto', 'single', 'double'] as const, d.spread),
     language: pick(raw['language'], ['ar', 'en'] as const, d.language),

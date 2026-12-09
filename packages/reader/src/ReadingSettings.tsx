@@ -46,6 +46,7 @@ export function ReadingSettings() {
         <Toggle label={t.focusMode} on={settings.focusMode} onChange={focusMode => update(current => ({ ...current, focusMode }))} />
         <p className="settings-hint">{t.focusHint}</p>
         <Toggle label={t.pageSound} on={settings.pageSound} onChange={pageSound => update(current => ({ ...current, pageSound }))} />
+        <Toggle label={t.reciteAlert} on={settings.reciteAlert} onChange={reciteAlert => update(current => ({ ...current, reciteAlert }))} />
         <Range label={t.warmth} value={settings.paper.warmth} onChange={warmth => setPaper({ warmth })} />
         <Range label={t.dim} value={settings.paper.dim} onChange={dim => setPaper({ dim })} />
         <div className="setting-toggle is-stacked">
