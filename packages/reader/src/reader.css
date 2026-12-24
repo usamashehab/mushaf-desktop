@@ -41,6 +41,12 @@
   --paper: var(--paper-base);
   --quran-ink: var(--ink-base);
 
+  /* A phone's notch, rounded corners and home bar; nothing on a computer. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -862,7 +868,8 @@
 
 /* A leather cover with a tooled gold border, the pages laid open on it. */
 /* Warmer, and dimmed, as the settings ask: the pages and their ink, not the controls. */
-.book {
+.book,
+.reader.is-phone .view {
   --paper: color-mix(
     in oklab,
     color-mix(in oklab, var(--paper-base), var(--warm-paper) calc(var(--warmth) * 45%)),
@@ -1299,7 +1306,7 @@
 .recitation-bar {
   position: fixed;
   z-index: 40;
-  bottom: 58px;
+  bottom: calc(58px + var(--safe-bottom));
   inset-inline-end: 18px;
   display: flex;
   align-items: center;
@@ -1332,7 +1339,7 @@
 .recite-bar {
   position: fixed;
   z-index: 41;
-  bottom: 58px;
+  bottom: calc(58px + var(--safe-bottom));
   inset-inline-end: 18px;
   display: flex;
   align-items: center;
@@ -1544,7 +1551,7 @@
 .toasts {
   position: fixed;
   z-index: 60;
-  bottom: 58px;
+  bottom: calc(58px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1710,8 +1717,11 @@
   transition: background 120ms;
 }
 
-.mushaf-word.is-hover {
-  background: var(--word-hover);
+/* Not where a tap would leave it behind. */
+@media not all and (hover: none) {
+  .mushaf-word.is-hover {
+    background: var(--word-hover);
+  }
 }
 
 .mushaf-word.is-marked {
@@ -2396,4 +2406,237 @@
 
 .settings-pause {
   margin-top: 6px;
+}
+
+/* ───────────── Phones and tablets ───────────── */
+
+/* Clear of the notch and the home bar, the bars' own colour running on under them. */
+.top-bar {
+  box-sizing: border-box;
+  height: calc(57px + var(--safe-top));
+  padding: var(--safe-top) max(14px, var(--safe-right)) 0 max(14px, var(--safe-left));
+}
+
+.page-slider {
+  box-sizing: border-box;
+  height: calc(45px + var(--safe-bottom));
+  padding: 0 max(18px, var(--safe-right)) var(--safe-bottom) max(18px, var(--safe-left));
+}
+
+.body {
+  padding: 0 var(--safe-right) 0 var(--safe-left);
+}
+
+.side-panel:dir(rtl) {
+  padding-right: var(--safe-right);
+}
+
+.side-panel:dir(ltr) {
+  padding-left: var(--safe-left);
+}
+
+/* No mouse: nothing waits for one to rest on it, a swipe turns the page, and there are
+   no keys to hint at. */
+@media (hover: none) {
+  .turn,
+  .search-field kbd,
+  .ayah-menu kbd {
+    display: none;
+  }
+  .bookmark-actions {
+    opacity: 1;
+  }
+  /* A tap leaves the hover behind it, where the finger was. */
+  .reader .icon-button:not(.is-on):hover {
+    background: transparent;
+    color: var(--muted);
+  }
+  .bookmark-color {
+    width: 12px;
+  }
+  .ayah-menu button {
+    min-height: 44px;
+  }
+  .icon-button.is-small {
+    width: 36px;
+    height: 36px;
+  }
+  /* Under 16px, iOS zooms the whole app in on a field as it is typed in. */
+  .reader input:not([type='range']),
+  .reader select {
+    font-size: 16px;
+  }
+}
+
+/* A phone: the page over the whole width, and in the bar only what has no other place.
+   The surah's name opens the index, and the theme is in the settings. */
+@media (max-width: 560px) {
+  .brand,
+  .top-bar-end .is-index,
+  .top-bar-end .is-layout,
+  .top-bar-end .is-theme {
+    display: none;
+  }
+  .top-bar-end {
+    gap: 0;
+  }
+  .location {
+    padding-inline: 4px;
+  }
+  .search-results {
+    position: fixed;
+    top: calc(60px + var(--safe-top));
+    inset-inline: 8px;
+    max-height: 45vh;
+  }
+  .view {
+    padding: 4px 0;
+  }
+  .side-panel {
+    width: 100%;
+    max-width: none;
+    border: 0;
+  }
+  .page-slider-label {
+    min-width: 0;
+  }
+  .recite-bar,
+  .recitation-bar {
+    inset-inline: 10px;
+    max-width: none;
+  }
+  .recite-bar .recite-summary,
+  .recite-bar .recitation-place,
+  .recitation-bar .recitation-place {
+    flex: 1;
+  }
+}
+
+/* On a phone the screen is the page: no cover, no rules round it, the paper running under
+   the clock and the home bar, and the bars over it only when it is tapped. */
+.reader.is-phone .view {
+  padding: var(--safe-top) 0 max(8px, var(--safe-bottom));
+  background: var(--paper);
+}
+
+.reader.is-phone.has-dock .view,
+.reader.is-phone.has-dock .side-panel {
+  padding-bottom: calc(66px + var(--safe-bottom));
+}
+
+.reader.is-phone .book,
+.reader.is-phone .mushaf-page {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.reader.is-phone .book.is-single .book-pages {
+  box-shadow: none;
+}
+
+.reader.is-phone .mushaf-page::before,
+.reader.is-phone .mushaf-page::after,
+.reader.is-phone .book-slot::after {
+  display: none;
+}
+
+/* The leaf and its shadow reach the edges of the screen, not only of the text. */
+.reader.is-phone .book-face::before,
+.reader.is-phone .book-face::after,
+.reader.is-phone .book-slot.is-under::before {
+  inset: calc(-1 * var(--safe-top)) 0 calc(-1 * max(8px, var(--safe-bottom)));
+}
+
+.reader.is-phone .book-face::before {
+  content: '';
+  position: absolute;
+  background: var(--paper);
+}
+
+.reader.is-phone .mushaf-chrome {
+  font-size: 0.6em;
+}
+
+/* No margin for these beside the text: the quarter goes to the foot, the ribbon between
+   the surah's name and the juz. */
+.reader.is-phone .mushaf-quarter {
+  top: auto;
+  bottom: 0.9em;
+  right: 0.8em;
+  transform: none;
+  writing-mode: horizontal-tb;
+  font-size: 0.5em;
+}
+
+.reader.is-phone .mushaf-page.is-left .mushaf-quarter {
+  right: auto;
+  left: 0.8em;
+}
+
+.reader.is-phone .mushaf-page .mushaf-ribbon {
+  top: 0;
+  right: auto;
+  left: calc(50% - 0.35em);
+  height: 1.4em;
+}
+
+.reader.is-phone .top-bar,
+.reader.is-phone .page-slider {
+  position: absolute;
+  z-index: 20;
+  inset-inline: 0;
+  background: var(--surface-solid);
+  transition: transform 220ms ease, visibility 220ms;
+}
+
+.reader.is-phone .top-bar {
+  top: 0;
+}
+
+.reader.is-phone .page-slider {
+  bottom: 0;
+}
+
+.reader.is-phone.is-bare .top-bar {
+  visibility: hidden;
+  transform: translateY(-100%);
+}
+
+.reader.is-phone.is-bare .page-slider {
+  visibility: hidden;
+  transform: translateY(100%);
+}
+
+.reader.is-phone .side-panel {
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+.reader.is-phone .recite-bar,
+.reader.is-phone .recitation-bar,
+.reader.is-phone .toasts {
+  transition: bottom 220ms ease;
+}
+
+.reader.is-phone.is-bare .recite-bar,
+.reader.is-phone.is-bare .recitation-bar,
+.reader.is-phone.is-bare .toasts {
+  bottom: calc(8px + var(--safe-bottom));
+}
+
+.reader.is-phone.is-bare.has-dock .toasts {
+  bottom: calc(66px + var(--safe-bottom));
+}
+
+.reader.is-phone .toasts {
+  width: calc(100vw - 32px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader.is-phone .top-bar,
+  .reader.is-phone .page-slider {
+    transition: none;
+  }
 }

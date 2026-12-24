@@ -9,7 +9,17 @@ body {
   background: #ece7dc;
   font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif;
   overscroll-behavior: none;
+  /* A pinch would zoom the controls with the page. */
+  touch-action: pan-x pan-y;
   user-select: none;
+}
+
+/* A long press on a phone selects glyph codes, not text: the ayah's menu copies it. */
+@media (hover: none) {
+  .reader .mushaf-word {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
 }
 
 input,
@@ -28,7 +38,8 @@ textarea,
 }
 
 .setup-card {
-  width: min(440px, calc(100vw - 48px));
+  box-sizing: border-box;
+  width: min(504px, calc(100vw - 32px));
   padding: 36px 32px 28px;
   border-radius: 20px;
   background: #fffdf7;

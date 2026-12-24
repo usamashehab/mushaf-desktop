@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { PackLayout, QuranMeta, SearchText, Settings } from '@mushaf/core'
 import type { PackManifest } from '@mushaf/packs'
 
-import { fitFontSize, prefersSpread } from '../src/geometry.ts'
+import { fitFontSize, fitPhone, prefersSpread } from '../src/geometry.ts'
 import { surahNameGlyphs } from '../src/MushafPage.tsx'
 import {
   Reader,
@@ -56,6 +56,16 @@ describe('page geometry', () => {
     expect(tall).toBeCloseTo((600 - 24) / (lineEm * 1.07 + 3.2 + 1.5), 1)
     expect(wide).toBeLessThan(800 / 30)
     expect(fitFontSize({ width: 600, height: 4000, lineEm, pages: 1, zoom: 1.5 })).toBeCloseTo(tall * 1.5, 0)
+  })
+
+  test("on a phone the page fills the width, and its lines spread down the height", () => {
+    const { fontSize, box } = fitPhone({ width: 402, height: 778, lineEm, zoom: 1 })
+    expect(fontSize * (lineEm * 1.07 + 2 * box.padX)).toBeCloseTo(402, 0)
+    expect(fontSize * (15 * box.pitch + box.head + box.foot)).toBeCloseTo(778, 0)
+    // Short of height, the lines keep the print's spacing and the page narrows.
+    const short = fitPhone({ width: 402, height: 500, lineEm, zoom: 1 })
+    expect(short.box.pitch).toBeCloseTo(1.8, 2)
+    expect(short.fontSize).toBeLessThan(fontSize)
   })
 
   test('two pages face each other only when the window is wide', () => {
@@ -260,6 +270,72 @@ describe('the reader', () => {
     expect(reader).toHaveClass('is-calm')
     fireEvent.pointerMove(window)
     expect(reader).not.toHaveClass('is-calm')
+  })
+
+  describe('on a phone', () => {
+    const matchMedia = window.matchMedia
+    beforeEach(() => {
+      window.matchMedia = (query => ({ ...matchMedia(query), matches: query.includes('hover: none') || query.includes('reduce') })) as typeof window.matchMedia
+    })
+    afterEach(() => {
+      window.matchMedia = matchMedia
+      vi.useRealTimers()
+    })
+    const show = () => render(<Reader data={data} platform={platform()} settings={{ page: 50 }} />)
+    const areBarsAway = () => document.querySelector('.reader')!.classList.contains('is-bare')
+    const press = (target: Element) => fireEvent.pointerDown(target, { button: 0, clientX: 200, clientY: 400 })
+    const lift = (target: Element, x = 200) => {
+      fireEvent.pointerMove(window, { clientX: x, clientY: 400 })
+      fireEvent.pointerUp(window, { clientX: x, clientY: 400 })
+      fireEvent.click(target)
+    }
+    const tap = (target: Element) => {
+      press(target)
+      lift(target)
+    }
+
+    test('the bars are away until a tap, even on a word, and a tap or a turn sends them away', async () => {
+      show()
+      const word = await wordOf('3:5')
+      expect(shownPages()).toEqual([50])
+      expect(areBarsAway()).toBe(true)
+      tap(word)
+      expect(areBarsAway()).toBe(false)
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+      tap(word)
+      expect(areBarsAway()).toBe(true)
+      tap(word)
+      press(word)
+      lift(word, 320)
+      expect(shownPages()).toEqual([51])
+      expect(areBarsAway()).toBe(true)
+    })
+
+    test("holding an ayah opens its menu, and the next tap only closes it", async () => {
+      show()
+      const word = await wordOf('3:5')
+      vi.useFakeTimers()
+      press(word)
+      act(() => vi.advanceTimersByTime(500))
+      expect(screen.getByRole('menu')).toBeInTheDocument()
+      lift(word)
+      expect(screen.getByRole('menu')).toBeInTheDocument()
+      expect(activeAyahs()).toEqual(new Set(['3:5']))
+      tap(word)
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+      expect(activeAyahs()).toEqual(new Set())
+      expect(areBarsAway()).toBe(true)
+    })
+
+    test('a surah picked in the index closes it and shows the page alone', async () => {
+      show()
+      tap(await wordOf('3:5'))
+      fireEvent.click(document.querySelector('.location')!)
+      fireEvent.click(await screen.findByRole('button', { name: /البقرة/ }))
+      expect(shownPages()).toEqual([2])
+      expect(document.querySelector('.side-panel')).toBeNull()
+      expect(areBarsAway()).toBe(true)
+    })
   })
 
   test('the auto theme follows the system into the night', () => {

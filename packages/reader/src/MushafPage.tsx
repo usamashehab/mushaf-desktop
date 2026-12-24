@@ -3,7 +3,7 @@ import { useEffect, useState, type ClipboardEvent } from 'react'
 import { juzLabel, pageInfo, quarterLabel, toArabicDigits, type AyahRef, type Bookmark, type LayoutLine, type LayoutWord } from '@mushaf/core'
 
 import { isFontReady, loadFont } from './fonts.ts'
-import { LINE_PITCH, PAGE_BOX, textWidthEm } from './geometry.ts'
+import { LINES, PAGE_BOX, textWidthEm, type PageBox } from './geometry.ts'
 import type { Platform, ReaderData } from './platform.ts'
 import type { WordMark } from './Recite.tsx'
 
@@ -47,6 +47,8 @@ interface PageProps {
   page: number
   /** px. */
   fontSize: number
+  /** The page's margins and line spacing; the printed page's by default. */
+  box?: PageBox
   /** The ayah picked by a click, kept highlighted. */
   active: AyahRef | undefined
   /** A click on an ayah, with where it was clicked. */
@@ -63,7 +65,7 @@ interface PageProps {
 }
 
 /** One Mushaf page, drawn with its own font so every line matches the print. */
-export function MushafPage({ data, platform, page, fontSize, active, onPickAyah, loadingText, bookmarks = [], heard, markOf, markTitle }: PageProps) {
+export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, active, onPickAyah, loadingText, bookmarks = [], heard, markOf, markTitle }: PageProps) {
   const ready = usePageFont(data, platform, page)
   const [hover, setHover] = useState<string>()
   const lines = data.layout.pages[page - 1]?.lines ?? []
@@ -159,10 +161,10 @@ export function MushafPage({ data, platform, page, fontSize, active, onPickAyah,
       onCopy={copy}
       style={{
         fontSize: `${fontSize}px`,
-        padding: `${PAGE_BOX.padY}em ${PAGE_BOX.padX}em`,
+        padding: `${box.padY}em ${box.padX}em`,
       }}
     >
-      <header className="mushaf-page-head" style={{ height: `${PAGE_BOX.head}em` }}>
+      <header className="mushaf-page-head" style={{ height: `${box.head}em` }}>
         <span className="mushaf-chrome">{surah ? `سورة ${surah.nameArabic}` : ''}</span>
         <span className="mushaf-chrome">{info ? juzLabel(info.juz) : ''}</span>
       </header>
@@ -171,14 +173,14 @@ export function MushafPage({ data, platform, page, fontSize, active, onPickAyah,
         style={{
           fontFamily: `"${family}"`,
           width: `${textWidthEm(data.layout.lineEm)}em`,
-          height: `${15 * LINE_PITCH}em`,
-          ['--pitch' as string]: `${LINE_PITCH}em`,
+          height: `${LINES * box.pitch}em`,
+          ['--pitch' as string]: `${box.pitch}em`,
         }}
         aria-busy={!ready}
       >
         {ready ? lines.map(line) : <span className="mushaf-loading">{loadingText}</span>}
       </div>
-      <footer className="mushaf-page-foot" style={{ height: `${PAGE_BOX.foot}em` }}>
+      <footer className="mushaf-page-foot" style={{ height: `${box.foot}em` }}>
         <span className="mushaf-page-badge">
           <span className="mushaf-chrome">{toArabicDigits(page)}</span>
         </span>

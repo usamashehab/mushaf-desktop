@@ -1,17 +1,27 @@
+#[cfg(desktop)]
 mod agents;
 mod fonts;
+#[cfg(target_os = "ios")]
+mod ios;
 mod recite;
 mod settings;
+#[cfg(desktop)]
 mod tray;
 
-use tauri::{Manager, WindowEvent};
+#[cfg(desktop)]
+use tauri::Manager;
 
 /// Started by an agent's hook: stay in the tray until there's something to show.
+#[cfg(desktop)]
 const BACKGROUND: &str = "--background";
 
-pub fn run() {
+/// The coding agents and the tray: a computer has them, a phone doesn't.
+#[cfg(desktop)]
+fn with_agents(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    use tauri::WindowEvent;
+
     let background = std::env::args().any(|arg| arg == BACKGROUND);
-    tauri::Builder::default()
+    builder
         // First, so a second launch only brings the open window forward.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|arg| arg == BACKGROUND) {
@@ -19,12 +29,10 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_notification::init())
-        .register_asynchronous_uri_scheme_protocol("mushaf", fonts::protocol)
         .setup(move |app| {
             let handle = app.handle();
             let stored = settings::read(handle);
             app.manage(agents::Agents::new(&stored, tray::load_pause(handle)));
-            app.manage(recite::Recite::default());
             let has_tray = tray::create(handle);
             if let Some(window) = app.get_webview_window("main") {
                 if has_tray {
@@ -45,20 +53,41 @@ pub fn run() {
             agents::start(handle);
             Ok(())
         })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = with_agents(builder);
+    #[cfg(target_os = "ios")]
+    let builder = builder.setup(|app| {
+        ios::clear_top_edge(app.handle());
+        Ok(())
+    });
+    builder
+        .register_asynchronous_uri_scheme_protocol("mushaf", fonts::protocol)
+        .manage(recite::Recite::default())
         .invoke_handler(tauri::generate_handler![
             fonts::fonts_missing,
             fonts::download_fonts,
             settings::load_settings,
             settings::save_settings,
+            #[cfg(desktop)]
             agents::agent_state,
+            #[cfg(desktop)]
             agents::take_open_place,
+            #[cfg(desktop)]
             agents::pause_alerts,
+            #[cfg(desktop)]
             agents::integrations_status,
+            #[cfg(desktop)]
             agents::integrations_set,
             recite::model::recite_model,
             recite::model::download_recite_model,
             recite::recite_start,
             recite::recite_stop,
+            recite::recite_leave,
             recite::chime::recite_chime,
         ])
         .build(tauri::generate_context!())

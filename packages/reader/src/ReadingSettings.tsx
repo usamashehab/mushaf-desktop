@@ -3,6 +3,7 @@ import { RotateCcw } from 'lucide-react'
 
 import { useReader } from './context.tsx'
 import { Toggle } from './controls.tsx'
+import { usePhone } from './media.ts'
 
 const THEME_CHOICES: ThemeChoice[] = ['day', 'sepia', 'night', 'auto']
 /** Pages a day; 20 is a juz. */
@@ -21,6 +22,7 @@ function Range({ label, value, onChange }: { label: string; value: number; onCha
 export function ReadingSettings() {
   const { t, n, settings, update, toast, platform } = useReader()
   const { reading } = settings
+  const isPhone = usePhone()
   const setReading = (change: Partial<Reading>) => update(current => ({ ...current, reading: { ...current.reading, ...change } }))
   const setPaper = (change: Partial<Settings['paper']>) => update(current => ({ ...current, paper: { ...current.paper, ...change } }))
   const startOver = () => {
@@ -43,8 +45,9 @@ export function ReadingSettings() {
             ))}
           </div>
         </div>
-        <Toggle label={t.focusMode} on={settings.focusMode} onChange={focusMode => update(current => ({ ...current, focusMode }))} />
-        <p className="settings-hint">{t.focusHint}</p>
+        {/* On a phone the bars are always away until the page is tapped. */}
+        {isPhone ? null : <Toggle label={t.focusMode} on={settings.focusMode} onChange={focusMode => update(current => ({ ...current, focusMode }))} />}
+        <p className="settings-hint">{isPhone ? t.barsHint : t.focusHint}</p>
         <Toggle label={t.pageSound} on={settings.pageSound} onChange={pageSound => update(current => ({ ...current, pageSound }))} />
         <Toggle label={t.reciteAlert} on={settings.reciteAlert} onChange={reciteAlert => update(current => ({ ...current, reciteAlert }))} />
         <Range label={t.warmth} value={settings.paper.warmth} onChange={warmth => setPaper({ warmth })} />

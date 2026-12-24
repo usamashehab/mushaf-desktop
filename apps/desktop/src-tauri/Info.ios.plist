@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>مصحف</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The Mushaf listens while you recite from memory, on this device only, to show the words you missed. التسميع: يستمع المصحف لتلاوتك من حفظك، على هذا الجهاز فقط، ليُريك ما فاتك.</string>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+</dict>
+</plist>

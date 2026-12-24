@@ -22,7 +22,31 @@ export const textWidthEm = (lineEm: number) => lineEm * LINE_SLACK
 export const pageWidthEm = (lineEm: number) => textWidthEm(lineEm) + 2 * PAD_X
 export const pageHeightEm = () => LINES * LINE_PITCH + HEAD + FOOT + 2 * PAD_Y
 
-export const PAGE_BOX = { padX: PAD_X, padY: PAD_Y, head: HEAD, foot: FOOT }
+/** A page's margins, and the distance between its lines, in em. */
+export interface PageBox {
+  padX: number
+  padY: number
+  head: number
+  foot: number
+  pitch: number
+}
+
+export const PAGE_BOX: PageBox = { padX: PAD_X, padY: PAD_Y, head: HEAD, foot: FOOT, pitch: LINE_PITCH }
+
+/** On a phone the screen is the page: no cover or rules round it, only a sliver of margin. */
+const PHONE_BOX = { padX: 0.4, padY: 0, head: 1.6, foot: 1.6 }
+/** The furthest apart the lines go to fill a tall screen. */
+const PHONE_PITCH_MAX = 2.6
+
+/** The font size, in px, that fills a phone's width, and the page's box with its lines spread down the height. */
+export function fitPhone(options: { width: number; height: number; lineEm: number; zoom: number }): { fontSize: number; box: PageBox } {
+  const { width, height, lineEm, zoom } = options
+  const { padX, head, foot } = PHONE_BOX
+  const size = Math.min(width / (textWidthEm(lineEm) + 2 * padX), height / (LINES * LINE_PITCH + head + foot))
+  const pitch = Math.min(PHONE_PITCH_MAX, Math.max(LINE_PITCH, (height / size - head - foot) / LINES))
+
+  return { fontSize: Math.max(6, Math.floor(size * zoom * 100) / 100), box: { ...PHONE_BOX, pitch: Math.floor(pitch * 1000) / 1000 } }
+}
 
 /**
  * The font size, in px, that fits `pages` facing pages into width × height,

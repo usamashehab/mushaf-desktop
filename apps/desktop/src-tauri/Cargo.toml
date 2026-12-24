@@ -18,28 +18,39 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-mushaf-agents.workspace = true
-mushaf-engine.workspace = true
-mushaf-ipc.workspace = true
-mushaf-protocol.workspace = true
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-notification = "2"
-tauri-plugin-single-instance = "2"
+tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["fs", "time"] }
 # Reciting from memory: the mic, and a Whisper model tuned to the Quran.
 cpal = "0.18"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+# The coding agents, the tray and the alerts: only where there are agents.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+mushaf-agents.workspace = true
+mushaf-engine.workspace = true
+mushaf-ipc.workspace = true
+mushaf-protocol.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 whisper-rs = "0.16"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", features = ["AVAudioSession", "AVAudioSessionTypes", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSString", "NSURL", "NSValue"] }
+objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIInterface", "UIResponder", "UIView", "UIWindow"] }
 
 [dev-dependencies]
 tempfile = "3"

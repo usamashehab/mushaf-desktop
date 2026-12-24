@@ -7,6 +7,9 @@ import type { AgentAlert, AgentSession, AgentsBridge, Integration, Platform, Rec
 import { extraFontPath, pageFontPath, type FontFile } from './fonts.ts'
 import { quranComLibrary } from './library.ts'
 
+/** Built for iPhone and iPad, where no coding agents run. */
+const IS_IOS = import.meta.env['TAURI_ENV_PLATFORM'] === 'ios'
+
 export const isTauri = () => '__TAURI_INTERNALS__' in window
 
 // The app serves its fonts on its own scheme; WebView2 on Windows reaches custom
@@ -63,13 +66,22 @@ const recite: ReciteBridge = {
   onEnded: listener => on<string | null>('recite-ended', listener),
 }
 
-/** The reader in the desktop app: fonts from the app's data folder, settings in its config folder. */
+// A phone stops an app in the background, mic and all: the recital ends there.
+if (IS_IOS) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      void invoke('recite_leave')
+    }
+  })
+}
+
+/** The reader in the app: fonts from the app's data folder, settings in its config folder. */
 export const tauriPlatform: Platform = {
   pageFont: (pack, page) => `${FONTS}/${pageFontPath(pack, page)}`,
   extraFont: (pack, which) => `${FONTS}/${extraFontPath(pack, which)}`,
   loadSettings: () => invoke<unknown>('load_settings'),
   saveSettings: (settings: Settings) => invoke('save_settings', { settings }),
-  agents,
+  ...(IS_IOS ? {} : { agents }),
   library: quranComLibrary(),
   recite,
 }

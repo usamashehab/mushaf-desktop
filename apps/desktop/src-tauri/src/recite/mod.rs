@@ -9,7 +9,7 @@ pub mod chime;
 pub mod model;
 pub mod segment;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,29 +41,72 @@ const EARLY_EVERY: usize = RATE as usize * 3 / 4;
 const FEW_WORDS_A_SECOND: f32 = 0.6;
 const FEW_WORDS_SECONDS: f32 = 4.0;
 
+/// On a phone's processor, how much more than the window the model is given to hear, in its
+/// frames of 20 ms, and the least it is given. It is made to hear 30 s, and takes as long
+/// over 5 s as over 30; given only the window and this much silence it is about four times
+/// as fast, and on reciters' recordings wrote the same words but for one or two in a hundred,
+/// in a noisy room. With less it leaves words out.
+const SPARE_FRAMES: usize = 256;
+const LEAST_FRAMES: usize = 512;
+const SPARE_FRAMES_QUICK: usize = 128;
+const LEAST_FRAMES_QUICK: usize = 256;
+const ALL_FRAMES: usize = 1500;
+const SAMPLES_PER_FRAME: usize = RATE as usize / 50;
+/// A phone has two fast cores; the slow ones only hold them up.
+const PHONE_THREADS: i32 = 2;
+
+/// The speech model, loaded.
+struct Model {
+    context: WhisperContext,
+    /// On the processor of a phone, where hearing must be made cheap to keep up.
+    is_frugal: bool,
+}
+
 #[derive(Default)]
 pub struct Recite {
-    model: Mutex<Option<Arc<WhisperContext>>>,
+    model: Mutex<Option<Arc<Model>>>,
     /// The recital going on: its number, and how to stop its mic.
     session: Mutex<Option<(u64, Sender<()>)>>,
     sessions: AtomicU64,
+    /// The app is going to the background: what is not heard yet stays unheard.
+    leaving: AtomicBool,
 }
 
-fn load_model<R: Runtime>(app: &AppHandle<R>, recite: &Recite) -> Result<Arc<WhisperContext>, String> {
+/// Whether the GPU can run the model. The iOS simulator's lacks what whisper.cpp asks of
+/// it, and so does an iPhone 11's.
+fn has_gpu() -> bool {
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    return crate::ios::gpu_can_hear();
+    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+    cfg!(not(target_os = "ios"))
+}
+
+impl Model {
+    fn load(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+        let has_gpu = has_gpu();
+        let mut parameters = WhisperContextParameters::default();
+        parameters.use_gpu(parameters.use_gpu && has_gpu);
+        let context = WhisperContext::new_with_params(path.as_ref(), parameters)
+            .map_err(|error| format!("the speech model would not load: {error}"))?;
+        // `MUSHAF_RECITE_FRUGAL` hears on a computer as a phone does, to test it there.
+        let is_frugal = (cfg!(target_os = "ios") && !has_gpu) || std::env::var_os("MUSHAF_RECITE_FRUGAL").is_some();
+        Ok(Self { context, is_frugal })
+    }
+}
+
+fn load_model<R: Runtime>(app: &AppHandle<R>, recite: &Recite) -> Result<Arc<Model>, String> {
     let mut model = recite.model.lock().map_err(|error| error.to_string())?;
-    if let Some(context) = model.as_ref() {
-        return Ok(context.clone());
+    if let Some(loaded) = model.as_ref() {
+        return Ok(loaded.clone());
     }
     if !model::is_ready(app) {
         return Err("the speech model is not downloaded".into());
     }
     let path = model::path(app)?;
     whisper_rs::install_logging_hooks();
-    let context = WhisperContext::new_with_params(&path, WhisperContextParameters::default())
-        .map_err(|error| format!("the speech model would not load: {error}"))?;
-    let context = Arc::new(context);
-    *model = Some(context.clone());
-    Ok(context)
+    let loaded = Arc::new(Model::load(&path)?);
+    *model = Some(loaded.clone());
+    Ok(loaded)
 }
 
 /// Opens the default mic on its own thread, which keeps the stream until told to stop
@@ -148,10 +191,21 @@ struct Said {
     words: Vec<(String, f32)>,
 }
 
+/// How many of the model's frames hold a window of `samples`, with some to spare.
+fn frames_to_hear(samples: usize, care: Care) -> usize {
+    let (spare, least) = match care {
+        Care::Quick => (SPARE_FRAMES_QUICK, LEAST_FRAMES_QUICK),
+        Care::Careful => (SPARE_FRAMES, LEAST_FRAMES),
+    };
+    (samples.div_ceil(SAMPLES_PER_FRAME) + spare).next_multiple_of(64).clamp(least, ALL_FRAMES)
+}
+
 /// What the model writes for a window, stretch by stretch.
-fn transcribe(context: &WhisperContext, window: &[f32], care: Care) -> Result<Vec<Said>, String> {
-    let mut state = context.create_state().map_err(|error| error.to_string())?;
+fn transcribe(model: &Model, window: &[f32], care: Care) -> Result<Vec<Said>, String> {
+    let mut state = model.context.create_state().map_err(|error| error.to_string())?;
     let strategy = match care {
+        // A beam takes a phone twice as long, and on the recordings heard no better.
+        _ if model.is_frugal => SamplingStrategy::Greedy { best_of: 1 },
         Care::Quick => SamplingStrategy::Greedy { best_of: 1 },
         Care::Careful => SamplingStrategy::BeamSearch { beam_size: 4, patience: -1.0 },
     };
@@ -168,8 +222,13 @@ fn transcribe(context: &WhisperContext, window: &[f32], care: Care) -> Result<Ve
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
-    params.set_n_threads(threads as i32);
+    if model.is_frugal {
+        params.set_n_threads(PHONE_THREADS);
+        params.set_audio_ctx(frames_to_hear(window.len(), care) as i32);
+    } else {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+        params.set_n_threads(threads as i32);
+    }
     state.full(params, window).map_err(|error| error.to_string())?;
     let mut said = Vec::new();
     for segment in state.as_iter() {
@@ -212,9 +271,9 @@ fn transcribe(context: &WhisperContext, window: &[f32], care: Care) -> Result<Ve
 
 /// What the reciter said in a window, as the model wrote it: without what it made up
 /// out of noise.
-fn hear(context: &WhisperContext, window: &[f32], care: Care) -> Result<String, String> {
+fn hear(model: &Model, window: &[f32], care: Care) -> Result<String, String> {
     let started = std::time::Instant::now();
-    let said = transcribe(context, window, care)?;
+    let said = transcribe(model, window, care)?;
     if cfg!(debug_assertions) {
         for said in &said {
             eprintln!(
@@ -343,14 +402,16 @@ impl Listening {
 }
 
 /// Hears the recital: sound in, until the mic is gone, what was heard out to the page.
-fn listen<R: Runtime>(app: AppHandle<R>, context: Arc<WhisperContext>, sound: Receiver<Vec<f32>>, rate: u32, id: u64) {
+fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<f32>>, rate: u32, id: u64) {
     let mut resampler = Resampler::new(rate);
     let mut listening = Listening::new();
     let mut resampled = Vec::new();
     let mut meter = Vec::with_capacity(LEVEL_EVERY);
     let mut failure = None;
     let mut recording = recording();
-    let mut hear = |window: &[f32], care: Care| hear(&context, window, care);
+    let mut hear = |window: &[f32], care: Care| hear(&model, window, care);
+    let recite = app.state::<Recite>();
+    let is_leaving = || recite.leaving.load(Ordering::SeqCst);
     let tell = |told: Vec<Told>| {
         for told in told {
             let _ = match told {
@@ -359,7 +420,10 @@ fn listen<R: Runtime>(app: AppHandle<R>, context: Arc<WhisperContext>, sound: Re
             };
         }
     };
-    for samples in sound.iter() {
+    for mut samples in sound.iter() {
+        // What came in while the last window was heard, all at once: hearing it bit by bit
+        // would hear early what the reciter has long gone past, and fall further behind.
+        samples.extend(sound.try_iter().flatten());
         resampled.clear();
         resampler.push(&samples, &mut resampled);
         if let Some(file) = recording.as_mut() {
@@ -383,20 +447,34 @@ fn listen<R: Runtime>(app: AppHandle<R>, context: Arc<WhisperContext>, sound: Re
                 break;
             }
         }
+        if is_leaving() {
+            break;
+        }
     }
-    if failure.is_none() {
+    if is_leaving() {
+        // iOS refuses the GPU to an app in the background: that is no fault to report.
+        failure = None;
+    } else if failure.is_none() {
         match listening.finish(&mut hear) {
             Ok(told) => tell(told),
             Err(error) => failure = Some(error),
         }
     }
-    let recite = app.state::<Recite>();
     if let Ok(mut session) = recite.session.lock() {
         if session.as_ref().is_some_and(|(current, _)| *current == id) {
             *session = None;
         }
     };
     let _ = app.emit("recite-ended", failure);
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios::keep_awake(&app, false);
+        // The last mistake's chime may still be sounding; and another recital may begin.
+        std::thread::sleep(Duration::from_secs(1));
+        if recite.session.lock().is_ok_and(|session| session.is_none()) {
+            crate::ios::close_audio();
+        }
+    }
 }
 
 /// Starts hearing the reciter: loads the model (once), opens the mic.
@@ -408,7 +486,12 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         if recite.session.lock().map_err(|error| error.to_string())?.is_some() {
             return Err("already listening".to_string());
         }
-        let context = load_model(&handle, &recite)?;
+        #[cfg(target_os = "ios")]
+        crate::ios::can_hear()?;
+        let model = load_model(&handle, &recite)?;
+        #[cfg(target_os = "ios")]
+        crate::ios::open_audio()?;
+        recite.leaving.store(false, Ordering::SeqCst);
         let (sound_tx, sound_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
         let rate = open_mic(sound_tx, stop_rx)?;
@@ -417,8 +500,10 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         let worker = handle.clone();
         std::thread::Builder::new()
             .name("recite-hear".into())
-            .spawn(move || listen(worker, context, sound_rx, rate, id))
+            .spawn(move || listen(worker, model, sound_rx, rate, id))
             .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "ios")]
+        crate::ios::keep_awake(&handle, true);
         Ok(())
     })
     .await
@@ -433,6 +518,14 @@ pub fn recite_stop(recite: State<'_, Recite>) {
             let _ = stop.send(());
         }
     }
+}
+
+/// Closes the mic as the app goes to the background, where a phone stops it: what was
+/// said last is not heard, and `recite-ended` follows at once.
+#[tauri::command]
+pub fn recite_leave(recite: State<'_, Recite>) {
+    recite.leaving.store(true, Ordering::SeqCst);
+    recite_stop(recite);
 }
 
 /// Before the app quits: the mic closed and the model let go. whisper.cpp's Metal
@@ -451,8 +544,8 @@ pub fn shut_down<R: Runtime>(app: &AppHandle<R>) {
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     loop {
         match Arc::try_unwrap(model) {
-            Ok(context) => {
-                drop(context);
+            Ok(model) => {
+                drop(model);
                 return;
             }
             Err(shared) if std::time::Instant::now() < deadline => {
@@ -466,7 +559,17 @@ pub fn shut_down<R: Runtime>(app: &AppHandle<R>) {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_special;
+    use super::{frames_to_hear, strip_special, Care, ALL_FRAMES, RATE};
+
+    #[test]
+    fn a_phone_hears_the_window_and_a_little_more() {
+        let second = RATE as usize;
+        // 8 s are 400 frames; the rest is spare.
+        assert_eq!(frames_to_hear(8 * second, Care::Quick), 576);
+        assert_eq!(frames_to_hear(8 * second, Care::Careful), 704);
+        assert_eq!(frames_to_hear(second / 2, Care::Careful), 512);
+        assert_eq!(frames_to_hear(40 * second, Care::Careful), ALL_FRAMES);
+    }
 
     #[test]
     fn the_model_s_own_tokens_are_not_heard_words() {
@@ -490,7 +593,7 @@ mod recital {
         let model = std::env::var("MUSHAF_RECITE_MODEL").expect("MUSHAF_RECITE_MODEL");
         let pcm = std::fs::read(std::env::var("RECITE_PCM").expect("RECITE_PCM")).expect("the recording");
         let samples: Vec<f32> = pcm.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-        let context = WhisperContext::new_with_params(&model, WhisperContextParameters::default()).expect("the model");
+        let model = Model::load(&model).expect("the model");
         let mut listening = Listening::new();
         // When the hearing thread is free again, and how much sound it has had: seconds.
         let mut clock = 0.0f32;
@@ -505,7 +608,7 @@ mod recital {
                 let bytes: Vec<u8> = window.iter().flat_map(|sample| sample.to_le_bytes()).collect();
                 std::fs::write(std::path::Path::new(dir).join(format!("{dumped}.f32")), bytes).expect("dumped");
             }
-            hear(&context, window, care)
+            hear(&model, window, care)
         };
         let timed = |hear: &mut Hear, push: &mut dyn FnMut(&mut Hear) -> Result<Vec<Told>, String>, fed: f32, clock: &mut f32| {
             let started = std::time::Instant::now();
@@ -542,7 +645,7 @@ mod recital {
         let pcm = std::fs::read(std::env::var("RECITE_PCM").expect("RECITE_PCM")).expect("the recording");
         let samples: Vec<f32> = pcm.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         whisper_rs::install_logging_hooks();
-        let context = WhisperContext::new_with_params(&model, WhisperContextParameters::default()).expect("the model");
+        let model = Model::load(&model).expect("the model");
         let mut segmenter = Segmenter::new();
         let mut windows = Vec::new();
         // As the mic gives it: a tenth of a second at a time.
@@ -555,10 +658,10 @@ mod recital {
             windows = vec![samples.clone()];
         }
         for window in &windows {
-            println!("sent: {}", hear(&context, window, Care::Careful).expect("heard"));
+            println!("sent: {}", hear(&model, window, Care::Careful).expect("heard"));
             for care in [Care::Quick, Care::Careful] {
                 let started = std::time::Instant::now();
-                let said = transcribe(&context, window, care).expect("heard");
+                let said = transcribe(&model, window, care).expect("heard");
                 let took = started.elapsed().as_secs_f32();
                 if said.is_empty() {
                     println!("{:5.1}s {care:7} in {took:4.2}s  (nothing)", window.len() as f32 / RATE as f32, care = if care == Care::Quick { "quick" } else { "careful" });

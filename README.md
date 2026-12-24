@@ -358,6 +358,29 @@ On Windows and macOS, follow Tauri's [prerequisites](https://v2.tauri.app/start/
 and run `cargo build --release -p mushaf-cli` before `pnpm --dir apps/desktop exec tauri build`.
 Pushing a `v*` tag builds all the installers on GitHub (`.github/workflows/release.yml`).
 
+### Build for iPhone and iPad
+
+Early: the reader, tafsir, recitation and reciting from memory, without the coding agents,
+which iOS has no place for. On a Mac with Xcode, CMake and Rust from
+[rustup](https://rustup.rs) (Homebrew's `rust` can't build for iOS):
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+rustup component add llvm-tools   # with Xcode 27, a device build fails to link without it
+pnpm --dir apps/desktop exec tauri ios dev "iPhone 17"                     # in the simulator
+pnpm --dir apps/desktop exec tauri ios build --debug --target aarch64-sim  # only build for it
+pnpm --dir apps/desktop exec tauri ios build                               # for a device
+```
+
+A device build needs your signing team, in `APPLE_DEVELOPMENT_TEAM`. The Xcode project is
+in `apps/desktop/src-tauri/gen/apple/`, and what differs from the desktop in
+`tauri.ios.conf.json`, `Info.ios.plist` and `src/ios.rs`. In the simulator the speech model
+runs on the processor alone, so its speed there says nothing of a phone's.
+
+Reciting from memory takes an iPhone 11 or an iPad of its age, or later. On those with an A13,
+whose GPU can't run the speech model, the processor does, given less to hear at a time
+(`is_frugal` in `src/recite/mod.rs`); `.cargo/config.toml` compiles it for that processor.
+
 ### Work on the code
 
 ```

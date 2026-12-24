@@ -23,8 +23,9 @@ import { Book } from './Book.tsx'
 import { AyahMenu, PageSlider, Toasts, WirdRing, type Picked, type ToastMessage } from './Chrome.tsx'
 import { ReaderContext, digitsFor, type ReaderState } from './context.tsx'
 import { loadFont } from './fonts.ts'
-import { fitFontSize, prefersSpread } from './geometry.ts'
+import { fitFontSize, fitPhone, prefersSpread } from './geometry.ts'
 import { stringsFor } from './i18n.ts'
+import { useMedia, usePhone } from './media.ts'
 import { MushafPage, SURAH_NAMES_FAMILY } from './MushafPage.tsx'
 import type { MoveKind, Platform, ReaderData } from './platform.ts'
 import { RecitationBar, useRecitation } from './Recitation.tsx'
@@ -40,23 +41,6 @@ const READ_MS = 20_000
 /** In focus mode, the bars fade once the mouse and keys have rested this long. */
 const CALM_MS = 3000
 const SYSTEM_DARK = '(prefers-color-scheme: dark)'
-
-/** Whether the system is set to dark, as it changes. */
-function useSystemDark() {
-  const [dark, setDark] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia(SYSTEM_DARK).matches)
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') {
-      return
-    }
-    const query = window.matchMedia(SYSTEM_DARK)
-    const onChange = () => setDark(query.matches)
-    query.addEventListener('change', onChange)
-
-    return () => query.removeEventListener('change', onChange)
-  }, [])
-
-  return dark
-}
 
 /** True once the mouse and keys have rested `ms`, while `enabled`. */
 function useIdle(ms: number, enabled: boolean) {
@@ -179,6 +163,48 @@ function useSwipe(onSwipe: (dx: number) => void) {
   return { onPointerDown, dragged }
 }
 
+/** How long a finger rests on an ayah before its menu opens, in ms. */
+const HOLD_MS = 450
+
+/** A finger held still calls `onHold` where it rests; `held` tells the click that may end it from a tap. */
+function useHold(onHold: (target: Element, x: number, y: number) => void) {
+  const held = useRef(false)
+  const latest = useRef(onHold)
+  latest.current = onHold
+  const stop = useRef<() => void>(undefined)
+  useEffect(() => () => stop.current?.(), [])
+
+  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    stop.current?.()
+    held.current = false
+    const { clientX: x, clientY: y } = event
+    const target = event.target as Element
+    const timer = setTimeout(() => {
+      end()
+      held.current = true
+      latest.current(target, x, y)
+    }, HOLD_MS)
+    const move = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - x, e.clientY - y) >= DRAG_PX) {
+        end()
+      }
+    }
+    const end = () => {
+      clearTimeout(timer)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      stop.current = undefined
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    stop.current = end
+  }, [])
+
+  return { onPointerDown, held }
+}
+
 /** Sideways wheel travel, in px, that turns the page; and the pause that ends a gesture. */
 const WHEEL_PX = 60
 const WHEEL_REST_MS = 250
@@ -228,6 +254,11 @@ function useWheelSwipe(target: RefObject<HTMLElement | null>, onSwipe: (dx: numb
   }, [target])
 }
 
+/** Narrower than this, the page takes the whole width: no room for the turn buttons beside it. */
+const NARROW_PX = 560
+/** Room either side of the page for the turn buttons, in px. */
+const TURN_ROOM = 96
+
 export interface ReaderProps {
   data: ReaderData
   platform: Platform
@@ -255,10 +286,13 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   const [searchFocus, setSearchFocus] = useState(0)
   const [tafsirAyah, setTafsirAyah] = useState<AyahRef>()
   const [viewRef, view] = useSize<HTMLDivElement>()
+  // On a phone the page has the screen to itself; a tap brings the bars, and another sends them away.
+  const isPhone = usePhone()
+  const [barsUp, setBarsUp] = useState(false)
   const t = stringsFor(settings.language)
   const n = useMemo(() => digitsFor(settings.language), [settings.language])
   const lineEm = data.layout.lineEm
-  const systemDark = useSystemDark()
+  const systemDark = useMedia(SYSTEM_DARK)
   const theme: Theme = settings.theme === 'auto' ? (systemDark ? 'night' : 'day') : settings.theme
 
   const update = useCallback((change: (current: Settings) => Settings) => setSettings(current => change(current)), [])
@@ -281,6 +315,18 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
       setPicked(undefined)
     },
     [setPage],
+  )
+
+  // On a phone, going somewhere from the search or the index shows the place itself.
+  const goTo = useCallback(
+    (page: number, ayah?: AyahRef) => {
+      open(page, ayah)
+      if (isPhone) {
+        setPanel(undefined)
+        setBarsUp(false)
+      }
+    },
+    [open, isPhone],
   )
 
   const openPlace = useOpenPlace(open, data.meta)
@@ -347,9 +393,11 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   }, [openAt, open])
 
   const isSpread =
-    settings.spread === 'double' || (settings.spread === 'auto' && prefersSpread(view.width, view.height, lineEm))
+    !isPhone &&
+    (settings.spread === 'double' || (settings.spread === 'auto' && prefersSpread(view.width, view.height, lineEm)))
   const pages = isSpread ? spreadOf(settings.page) : [settings.page]
-  const fontSize = fitFontSize({ width: view.width - 96, height: view.height - 8, lineEm, pages: isSpread ? 2 : 1, zoom: settings.zoom })
+  const phone = isPhone ? fitPhone({ ...view, lineEm, zoom: settings.zoom }) : undefined
+  const fontSize = phone?.fontSize ?? fitFontSize({ width: view.width - (view.width < NARROW_PX ? 0 : TURN_ROOM), height: view.height - 8, lineEm, pages: isSpread ? 2 : 1, zoom: settings.zoom })
 
   // Tell where the reader is: the last page in view, once per page.
   const lastInView = Math.max(...pages)
@@ -369,12 +417,15 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     const place = settings.lastAyah
     const page = place ? data.meta.ayahPages[place.surah - 1]?.[place.ayah - 1] : undefined
     const shownAtStart = settings.spread === 'single' ? [settings.page] : spreadOf(settings.page)
+    if (isPhone && !place) {
+      toast(t.barsHint)
+    }
     if (openAt || !place || page === undefined || !shownAtStart.includes(page)) {
       return
     }
     setActive(place)
     toast(t.continueFrom(t.ayahOf(surahName(place.surah), n(place.ayah))))
-  }, [settings, data.meta, openAt, toast, t, n, surahName])
+  }, [settings, data.meta, openAt, toast, t, n, surahName, isPhone])
 
   // The page each word is on, for a recitation to turn the page as it reaches the next.
   const pageOfWord = useMemo(() => {
@@ -446,8 +497,47 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     setActive(undefined)
     setPicked(undefined)
   }
+  const pick = (ayah: AyahRef, page: number, x: number, y: number) => {
+    setActive(ayah)
+    setPicked({ ayah, page, x, y })
+    update(current => ({ ...current, lastAyah: ayah }))
+    if (panel === 'tafsir') {
+      setTafsirAyah(ayah)
+    }
+  }
+  // On a phone a tap is for the bars, so an ayah's menu opens by holding it.
+  const hold = useHold((target, x, y) => {
+    const [surah, ayah] = target.closest<HTMLElement>('.mushaf-word')?.dataset['ayah']?.split(':').map(Number) ?? []
+    const page = Number(target.closest<HTMLElement>('.mushaf-page')?.dataset['page'])
+    if (surah && ayah && page) {
+      setBarsUp(false)
+      pick({ surah, ayah }, page, x, y)
+    }
+  })
+  const menuAtPress = useRef(false)
+  const tap = () => {
+    if (hold.held.current) {
+      return
+    }
+    // A tap off an open menu only closes it.
+    if (menuAtPress.current) {
+      unpick()
+    } else if (barsUp) {
+      setBarsUp(false)
+      unpick()
+    } else {
+      setBarsUp(true)
+    }
+  }
   // Dragged rightward, the left page turns over to the right: the next page, as a Mushaf turns.
-  const swipe = useSwipe(dx => go(dx > 0 ? 1 : -1))
+  const swipe = useSwipe(dx => {
+    // A finger that has opened a menu is done, wherever it lifts.
+    if (isPhone && hold.held.current) {
+      return
+    }
+    setBarsUp(false)
+    go(dx > 0 ? 1 : -1)
+  })
   useWheelSwipe(viewRef, dx => go(dx > 0 ? 1 : -1))
 
   const here = { page: active ? (data.meta.ayahPages[active.surah - 1]?.[active.ayah - 1] ?? settings.page) : settings.page, ayah: active }
@@ -462,7 +552,11 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     update(current => ({ ...current, spread: current.spread === 'auto' ? (isSpread ? 'single' : 'double') : current.spread === 'double' ? 'single' : 'double' }))
   const zoom = (by: number) =>
     update(current => ({ ...current, zoom: Math.min(3, Math.max(0.5, Math.round((current.zoom + by) * 10) / 10)) }))
-  const togglePanel = (tab: PanelTab) => setPanel(current => (current === tab ? undefined : tab))
+  const togglePanel = (tab: PanelTab) => {
+    setPanel(current => (current === tab ? undefined : tab))
+    // It covers a phone's screen; closed, it leaves the page, not the bars.
+    setBarsUp(false)
+  }
   const showTafsir = (ayah: AyahRef) => {
     setTafsirAyah(ayah)
     setPicked(undefined)
@@ -535,7 +629,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     toast(settings.focusMode ? t.focusOff : t.focusOn)
     update(current => ({ ...current, focusMode: !current.focusMode }))
   }
-  const calm = useIdle(CALM_MS, settings.focusMode) && !panel && !picked
+  const calm = useIdle(CALM_MS, settings.focusMode && !isPhone) && !panel && !picked
 
   // A Mushaf turns leftward: ← is the next page, → the one before.
   useEffect(() => {
@@ -595,14 +689,16 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   const surahOnPage = firstWord?.[0] ?? 1
   const juzOnPage = data.meta.pages[settings.page - 1]?.juz ?? 1
 
-  const state: ReaderState = { data, platform, settings, update, t, n, surahName, open, toast }
+  const state: ReaderState = { data, platform, settings, update, t, n, surahName, open: goTo, toast }
   const ThemeIcon = { day: Sun, sepia: SunMoon, night: Moon, auto: Contrast }[settings.theme]
+  const barsHidden = isPhone && (!barsUp || panel !== undefined)
+  const hasDock = recitation.isOn || recite.isOn
   const paperTone = { '--warmth': settings.paper.warmth, '--dim': settings.paper.dim } as CSSProperties
 
   return (
     <ReaderContext.Provider value={state}>
       <div
-        className={`reader${calm ? ' is-calm' : ''}`}
+        className={`reader${calm ? ' is-calm' : ''}${isPhone ? ' is-phone' : ''}${barsHidden ? ' is-bare' : ''}${hasDock ? ' has-dock' : ''}`}
         data-theme={theme}
         style={paperTone}
         dir={settings.language === 'ar' ? 'rtl' : 'ltr'}
@@ -634,14 +730,14 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
               <BookMarked size={19} />
               {settings.bookmarks.length > 0 ? <span className="badge">{n(settings.bookmarks.length)}</span> : null}
             </button>
-            <button type="button" className={`icon-button${panel === 'surahs' || panel === 'juz' ? ' is-on' : ''}`} onClick={() => togglePanel('surahs')} title={`${t.index} (I)`}>
+            <button type="button" className={`icon-button is-index${panel === 'surahs' || panel === 'juz' ? ' is-on' : ''}`} onClick={() => togglePanel('surahs')} title={`${t.index} (I)`}>
               <BookOpen size={19} />
             </button>
             <span className="top-bar-divider" />
-            <button type="button" className="icon-button" onClick={cycleLayout} title={isSpread ? t.layoutSingle : t.layoutDouble}>
+            <button type="button" className="icon-button is-layout" onClick={cycleLayout} title={isSpread ? t.layoutSingle : t.layoutDouble}>
               {isSpread ? <RectangleVertical size={19} /> : <Columns2 size={19} />}
             </button>
-            <button type="button" className="icon-button" onClick={cycleTheme} title={`${t.theme}: ${t.themes[settings.theme]} (D)`}>
+            <button type="button" className="icon-button is-theme" onClick={cycleTheme} title={`${t.theme}: ${t.themes[settings.theme]} (D)`}>
               <ThemeIcon size={19} />
             </button>
             <span className="zoom">
@@ -685,11 +781,22 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
           <main
             className="view"
             ref={viewRef}
-            onPointerDown={swipe.onPointerDown}
+            // A finger sideways turns the page, unless the page is wider than the view and scrolls.
+            style={{ touchAction: settings.zoom > 1 ? 'pan-x pan-y' : 'pan-y' }}
+            onPointerDown={event => {
+              swipe.onPointerDown(event)
+              if (isPhone) {
+                menuAtPress.current = picked !== undefined
+                hold.onPointerDown(event)
+              }
+            }}
             onClickCapture={event => {
               // The click that ends a drag is not a click on what it ends over.
               if (swipe.dragged.current) {
                 event.stopPropagation()
+              } else if (isPhone) {
+                event.stopPropagation()
+                tap()
               }
             }}
             onClick={event => {
@@ -717,6 +824,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                       platform={platform}
                       page={page}
                       fontSize={fontSize}
+                      {...(phone ? { box: phone.box } : {})}
                       active={active}
                       bookmarks={bookmarksOn(settings, [page])}
                       heard={heard}
@@ -729,12 +837,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
 
                           return
                         }
-                        setActive(ayah)
-                        setPicked({ ayah, page, x, y })
-                        update(current => ({ ...current, lastAyah: ayah }))
-                        if (panel === 'tafsir') {
-                          setTafsirAyah(ayah)
-                        }
+                        pick(ayah, page, x, y)
                       }}
                       loadingText={t.loading}
                     />

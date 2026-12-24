@@ -61,9 +61,13 @@ pub async fn download_recite_model<R: Runtime>(app: AppHandle<R>) -> Result<(), 
     if is_ready(&app) {
         return Ok(());
     }
+    #[cfg(target_os = "ios")]
+    crate::ios::can_hear()?;
     let file = path(&app)?;
     if let Some(dir) = file.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(|error| error.to_string())?;
+        #[cfg(target_os = "ios")]
+        crate::ios::leave_out_of_backup(dir);
     }
     let client = reqwest::Client::builder()
         .user_agent(concat!("mushaf-desktop/", env!("CARGO_PKG_VERSION")))

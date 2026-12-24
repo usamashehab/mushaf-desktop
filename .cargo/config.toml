@@ -1,0 +1,6 @@
+# whisper.cpp for iPhones: compiled with the A13's dot products, which make the speech
+# model about four times as fast on the processor. Without this it is compiled for the
+# first 64-bit ARM. Elsewhere it has no effect: a computer's build goes by the computer's
+# own processor. An older iPhone is told it can't (`ios::can_hear`).
+[env]
+GGML_CPU_ARM_ARCH = "armv8.2-a+dotprod+fp16"

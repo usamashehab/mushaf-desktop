@@ -110,6 +110,11 @@ pub async fn download_fonts<R: Runtime>(app: AppHandle<R>, files: Vec<FontFile>)
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "ios")]
+    {
+        tokio::fs::create_dir_all(&dir).await.map_err(|error| error.to_string())?;
+        crate::ios::leave_out_of_backup(&dir);
+    }
     let _ = app.emit("fonts-progress", Progress { done: 0, total, bytes: 0, total_bytes });
 
     let failures: Vec<String> = stream::iter(todo)

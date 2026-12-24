@@ -33,5 +33,7 @@ export default defineConfig({
   // data/ (quran-meta.json, packs/) is served as is and copied into the build.
   publicDir: join(ROOT, 'data'),
   clearScreen: false,
+  // Which system the app is built for, as the Tauri CLI tells it ("ios").
+  envPrefix: ['VITE_', 'TAURI_ENV_PLATFORM'],
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
 })
