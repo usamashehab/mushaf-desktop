@@ -207,42 +207,113 @@
   cursor: pointer;
 }
 
-.recite-quiet {
-  padding-top: 4px;
+.recite-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-block: 4px 6px;
 }
 
-.recite-quiet .settings-hint {
-  margin: 8px 0 0;
-  text-align: center;
+/* ───────────── How it went: a row for each ayah, one open at a time ───────────── */
+
+.review-list {
+  display: flex;
+  flex-direction: column;
 }
 
-/* ───────────── Hearing oneself: an ayah's sounds, and the recitals kept ───────────── */
-
-.issue-actions {
-  flex-wrap: wrap;
+.review-ayah {
+  border-block-end: 1px solid var(--line);
 }
 
-.reader .issue-actions .button[aria-pressed='true'] {
+.review-ayah:last-child {
+  border-block-end: 0;
+}
+
+.review-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+
+.review-number {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--accent-soft);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.reader .review-number {
+  color: var(--accent);
+}
+
+.review-words {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.review-start {
+  overflow: hidden;
+  font-family: 'Amiri', var(--ui);
+  font-size: 19px;
+  line-height: 1.7;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.review-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 2px 14px;
+}
+
+.review-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.review-actions .button {
+  min-height: 44px;
+  padding-inline: 8px;
+}
+
+.reader :is(.review-row, .review-actions) .button[aria-pressed='true'] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.other-ayah {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  padding-block: 8px;
+/* ───────────── The recitals kept ───────────── */
+
+.panel-list.panel-form.is-rows {
+  gap: 0;
+  padding-block: 4px 16px;
 }
 
-:is(.other-ayah + .other-ayah, .kept-recital + .kept-recital) {
+.kept-recital + .kept-recital {
   border-block-start: 1px solid var(--line);
-}
-
-.other-ayah .issue-actions {
-  margin: 0;
 }
 
 .kept-recital {
@@ -256,9 +327,10 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 56px;
+  min-height: 68px;
   justify-content: center;
-  padding: 6px 4px;
+  gap: 2px;
+  padding: 6px 0;
   border: 0;
   background: none;
   text-align: start;

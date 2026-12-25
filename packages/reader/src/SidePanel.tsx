@@ -283,12 +283,14 @@ interface PanelProps {
   currentJuz: number
   /** Above the index: on a phone, the slider across the Mushaf. */
   aboveIndex?: ReactNode
+  /** At the head, in place of the panel's title: its own tabs, or another title. */
+  head?: ReactNode
   /** What the tabs other than the index show. */
   children: ReactNode
 }
 
 /** The panel: the index of surahs, juz and bookmarks, or one other thing under its title. */
-export function SidePanel({ tab, onTab, onClose, onBack, page, active, currentSurah, currentJuz, aboveIndex, children }: PanelProps) {
+export function SidePanel({ tab, onTab, onClose, onBack, page, active, currentSurah, currentJuz, aboveIndex, head, children }: PanelProps) {
   const { t, settings, n } = useReader()
   const labels: Record<PanelTab, string> = {
     surahs: t.surahs,
@@ -333,8 +335,10 @@ export function SidePanel({ tab, onTab, onClose, onBack, page, active, currentSu
               </button>
             ))}
           </div>
+        ) : typeof head === 'object' ? (
+          head
         ) : (
-          <h2 className="panel-title">{labels[tab]}</h2>
+          <h2 className="panel-title">{head ?? labels[tab]}</h2>
         )}
         <button type="button" className="icon-button" onClick={onClose} aria-label={t.close} title={t.close}>
           <X size={20} />

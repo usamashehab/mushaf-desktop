@@ -37,7 +37,9 @@ import { MushafPage, SURAH_NAMES_FAMILY } from './MushafPage.tsx'
 import type { MoveKind, Platform, ReaderData } from './platform.ts'
 import { ListenPanel, RecitationDock, useRecitation } from './Recitation.tsx'
 import { ReciteDock, useRecite, type WordMark } from './Recite.tsx'
-import { RecitePanel, ReviewStrip } from './RecitePanel.tsx'
+import { useKeptRecitals } from './KeptRecitals.tsx'
+import { RecitePanel, ReciteTabs, type ReciteTab } from './RecitePanel.tsx'
+import { ReviewStrip } from './ReciteReview.tsx'
 import { ReciterPicker } from './ReciterPicker.tsx'
 import { bringIntoSight, placeAt, putBack, roomLeft, scrollersIn, type Place } from './scrolling.ts'
 import { SearchBox } from './SearchBox.tsx'
@@ -504,11 +506,16 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
 
   // The ayah a recital is to begin from, as asked for in the ayah's menu.
   const [reciteFrom, setReciteFrom] = useState<AyahRef>()
+  // Which of its panel's tabs is open; a review opened from those kept goes back to them.
+  const [reciteTab, setReciteTab] = useState<ReciteTab>('new')
+  const kept = useKeptRecitals(platform.recite?.kept, panel === 'recite' && recite.phase === 'off')
+  const isReviewing = recite.review !== undefined && recite.phase === 'done'
   const setUpReciting = (from?: AyahRef) => {
     if (recite.isBusy) {
       return
     }
     recite.close()
+    setReciteTab('new')
     setReciteFrom(from)
     setPicked(undefined)
     setPanel('recite')
@@ -516,7 +523,17 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   }
   const [reviewed, setReviewed] = useState<AyahRef>()
   const isRoomy = useMedia('(min-width: 1200px)')
+  const showKept = () => {
+    recitation.stop()
+    recite.close()
+    setReciteTab('kept')
+    setPanel('recite')
+  }
   const endReview = () => {
+    // One just over goes among those kept: it is said where to find it.
+    if (recite.isSaved && reciteTab === 'new') {
+      toast(t.keptAt, { label: t.showKept, run: showKept })
+    }
     recitation.stop()
     recite.close()
     setPanel(undefined)
@@ -528,6 +545,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     open(pageOf({ surah: range.surah, ayah: range.from }))
     setPanel(undefined)
     setReviewed(undefined)
+    setReciteTab('new')
     recite.start(range, isQuiet)
   }
   const toggleReciting = () => {
@@ -782,7 +800,14 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
               tab={panel}
               onTab={setPanel}
               onClose={() => setPanel(undefined)}
-              onBack={panel === 'reciters' && isFromOptions ? () => setPanel('listen') : undefined}
+              onBack={panel === 'reciters' && isFromOptions ? () => setPanel('listen') : panel === 'recite' && isReviewing && reciteTab === 'kept' ? showKept : undefined}
+              head={
+                panel !== 'recite' ? undefined : isReviewing ? (
+                  t.reciteReview
+                ) : canPractise && platform.recite?.kept ? (
+                  <ReciteTabs tab={reciteTab} onTab={setReciteTab} count={kept.recitals?.length ?? 0} />
+                ) : undefined
+              }
               page={here.page}
               active={active}
               currentSurah={surahOnPage}
@@ -804,10 +829,13 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                   recite={recite}
                   from={reciteFrom ?? active ?? firstAyahHere()}
                   onStart={startReciting}
-                  onOpenKept={kept => {
+                  tab={reciteTab}
+                  kept={kept}
+                  onOpenKept={review => {
                     recitation.stop()
-                    open(pageOf({ surah: kept.range.surah, ayah: kept.range.from }))
-                    recite.reopen(kept)
+                    open(pageOf({ surah: review.range.surah, ayah: review.range.from }))
+                    setReviewed(undefined)
+                    recite.reopen(review)
                   }}
                   onShow={ayah => {
                     setReviewed(ayah)
@@ -827,7 +855,6 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                   onQuiet={recitation.stop}
                   onListen={platform.library ? recitation.startAlone : undefined}
                   listeningTo={recitation.isOn ? heard : undefined}
-                  onNewRange={() => setUpReciting()}
                   onDone={endReview}
                 />
               ) : panel === 'listen' ? (

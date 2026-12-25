@@ -967,9 +967,9 @@ describe('reciting from memory', () => {
     // Stopped, it says how it went and shows the rest of the text again.
     fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
     expect(bridge.stop).toHaveBeenCalled()
-    await waitFor(() => expect(review()).toHaveTextContent('من ١ إلى ٢'))
-    expect(review()).toHaveTextContent('خطأ ١')
-    expect(review()).toHaveTextContent('فائت ١')
+    await waitFor(() => expect(review()).toHaveTextContent('الآيات ١ إلى ٢'))
+    expect(review()).toHaveTextContent('كلمة خطأ')
+    expect(review()).toHaveTextContent('كلمة فائتة')
     expect(review()).toHaveTextContent('سُمع: وخلق')
     expect(wordsOf('67:3').some(word => word.classList.contains('is-recite-hidden'))).toBe(false)
 
@@ -1063,7 +1063,6 @@ describe('reciting from memory', () => {
     hear('بيده الملك وهو على كل شيء قدير')
     expect(first[2]).toHaveClass('is-recite-ok', 'is-recite-helped')
     expect(dock()).toHaveTextContent('بلا أخطاء')
-    expect(dock()).toHaveTextContent('بمساعدة ٢')
 
     // The rest of the next ayah, read rather than recited: helped with, not a mistake.
     fireEvent.click(screen.getByRole('button', { name: 'أظهر الآية' }))
@@ -1074,7 +1073,9 @@ describe('reciting from memory', () => {
     expect(bridge.chime).not.toHaveBeenCalled()
 
     fireEvent.keyDown(window, { key: 'r' })
-    await waitFor(() => expect(review()).toHaveTextContent(`بمساعدة ${wordsOf('67:2').length + 2 === 16 ? '١٦' : ''}`))
+    await waitFor(() => expect(review()).toHaveTextContent('١٣ كلمة بمساعدة'))
+    // The whole ayah shown is told of as one, not word by word.
+    expect(within(screen.getByRole('region', { name: 'الملك: ٢' })).getAllByText('بمساعدة')).toHaveLength(1)
     expect(review()).not.toHaveTextContent('فائت')
   })
 
@@ -1092,7 +1093,7 @@ describe('reciting from memory', () => {
     expect(bridge.stop).not.toHaveBeenCalled()
     hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
     expect(bridge.stop).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(review()).toHaveTextContent('خطأ ١'))
+    await waitFor(() => expect(review()).toHaveTextContent('كلمة خطأ'))
 
     fireEvent.click(screen.getByRole('button', { name: 'أعد تسميع الآية' }))
     await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(2))
@@ -1101,7 +1102,7 @@ describe('reciting from memory', () => {
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
     // The first result stands; beside it, how it went this time.
     await waitFor(() => expect(review()).toHaveTextContent('أصبت هذه المرة'))
-    expect(review()).toHaveTextContent('خطأ ١')
+    expect(review()).toHaveTextContent('كلمة خطأ')
   })
 
   test("each ayah's first word can show from the start, and says nothing of what is remembered", async () => {
@@ -1115,7 +1116,7 @@ describe('reciting from memory', () => {
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
     expect(dock()).not.toHaveTextContent('بمساعدة')
     fireEvent.keyDown(window, { key: 'r' })
-    await waitFor(() => expect(review()).toHaveTextContent('صحيح ٨'))
+    await waitFor(() => expect(review()).toHaveTextContent('٨ كلمات صحيحة'))
     // Stopped short of the range's end, it is not all of it that was flawless.
     expect(review()).toHaveTextContent('بلا خطأ فيما سمّعت')
   })
@@ -1180,7 +1181,7 @@ describe('reciting from memory', () => {
     // At the pause, none of it was heard.
     hear('')
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
-    await waitFor(() => expect(review()).toHaveTextContent(/بمساعدة [^٠]/))
+    await waitFor(() => expect(review()).toHaveTextContent(/كلم.* بمساعدة/))
     expect(review()).not.toHaveTextContent('أحسنت')
   })
 
@@ -1261,7 +1262,7 @@ describe('reciting from memory', () => {
     // The key gives it up, as the button does.
     fireEvent.keyDown(window, { key: 'r' })
     await waitFor(() => expect(review()).toHaveTextContent('سُمع: وخلق'))
-    expect(review()).toHaveTextContent('خطأ ١')
+    expect(review()).toHaveTextContent('كلمة خطأ')
   })
 
   test('a recital cut off by a failure is not praised', async () => {
@@ -1316,10 +1317,13 @@ describe('reciting from memory', () => {
       // A word missed, then the ayah again from its start: its sound is the last of the two.
       hear('الذي خلق الموت والحياة أيكم أحسن عملا', { from: 8, to: 13 })
       hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 15, to: 24 })
-      await waitFor(() => expect(review()).toHaveTextContent('فائت ١'))
+      await waitFor(() => expect(review()).toHaveTextContent('كلمة فائتة'))
       expect(kept.save).toHaveBeenLastCalledWith('1766650000000', expect.objectContaining({ v: 1, range: { surah: 67, from: 1, to: 2 } }))
 
-      // The ayah with a mistake first, then the other.
+      // The ayah with a mistake first, and open; then the others, folded away until asked for.
+      expect(screen.getByRole('button', { name: 'قارن بالقارئ' })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'تلاوتي' })).toHaveLength(1)
+      fireEvent.click(screen.getByRole('button', { name: 'بقية الآيات (١)' }))
       const mine = screen.getAllByRole('button', { name: 'تلاوتي' })
       expect(mine).toHaveLength(2)
       fireEvent.click(mine[0] as HTMLElement)
@@ -1328,7 +1332,11 @@ describe('reciting from memory', () => {
       fireEvent.click(screen.getByRole('button', { name: 'أوقف تلاوتي' }))
       fireEvent.click(mine[1] as HTMLElement)
       await waitFor(() => expect(kept.sound).toHaveBeenLastCalledWith('1766650000000', { from: 1, to: 7 }))
-      expect(screen.getAllByRole('button', { name: 'قارن بالقارئ' })).toHaveLength(2)
+      // One ayah open at a time.
+      const place = (ayah: string) => screen.getByRole('region', { name: ayah })
+      fireEvent.click(within(place('الملك: ١')).getByRole('button', { expanded: false }))
+      expect(within(place('الملك: ١')).getByRole('button', { name: 'قارن بالقارئ' })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'قارن بالقارئ' })).toHaveLength(1)
       played.mockRestore()
     })
 
@@ -1342,15 +1350,17 @@ describe('reciting from memory', () => {
       kept.list.mockResolvedValue([{ id: '1766650000000', review: saved }, { id: '1', review: { v: 9 } }])
       render(<Reader data={data} platform={where} settings={{ page: 1, spread: 'single' }} />)
       fireEvent.click(screen.getByRole('button', { name: 'التسميع' }))
-      const list = await screen.findByRole('region', { name: 'تسميعات محفوظة' })
-      expect(within(list).getAllByRole('button')).toHaveLength(2)
-      fireEvent.click(within(list).getByRole('button', { name: /الملك: من ١ إلى ٢/ }))
+      // Told of beside the new recital, with how many there are.
+      fireEvent.click(await screen.findByRole('tab', { name: 'تسميعاتي (١)' }))
+      fireEvent.click(screen.getByRole('button', { name: /الملك، الآيات ١ إلى ٢/ }))
       expect(review()).toHaveTextContent('أحسنت')
       expect(screen.getAllByRole('button', { name: 'تلاوتي' })).toHaveLength(2)
       // Opened at its own page.
       expect(wordsOf('67:1')[0]).toHaveClass('is-recite-ok')
 
-      fireEvent.click(screen.getByRole('button', { name: 'مقطع آخر' }))
+      // Back to those kept, not to a new one.
+      fireEvent.click(screen.getByRole('button', { name: 'رجوع' }))
+      expect(screen.getByRole('tab', { name: 'تسميعاتي (١)' })).toHaveAttribute('aria-selected', 'true')
       fireEvent.click(await screen.findByRole('button', { name: 'احذف هذا التسميع' }))
       expect(kept.remove).not.toHaveBeenCalled()
       // Not deleted, it stays on the list, and that is said.
@@ -1360,7 +1370,32 @@ describe('reciting from memory', () => {
       fireEvent.click(screen.getByRole('button', { name: 'احذف هذا التسميع' }))
       fireEvent.click(screen.getByRole('button', { name: 'احذفه نهائيًا' }))
       expect(kept.remove).toHaveBeenLastCalledWith('1766650000000')
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'تسميعات محفوظة' })).not.toBeInTheDocument())
+      expect(await screen.findByText('لا تسميعات محفوظة بعد')).toBeInTheDocument()
+    })
+
+    test('once done, it is said where the recital went, if it was kept', async () => {
+      const { hear, kept, ...fake } = await reciteKept()
+      const recital = 'تبارك الذي بيده الملك وهو على كل شيء قدير الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور'
+      hear(recital, { from: 1, to: 16 })
+      await waitFor(() => expect(kept.save).toHaveBeenCalled())
+      kept.list.mockResolvedValue([{ id: '1766650000000', review: JSON.parse(JSON.stringify(kept.save.mock.lastCall?.[1])) as unknown }])
+      fireEvent.click(screen.getByRole('button', { name: 'تم' }))
+      expect(screen.getByText('حُفظ التسميع في «تسميعاتي»')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'عرض' }))
+      expect(await screen.findByRole('button', { name: /الملك، الآيات ١ إلى ٢/ })).toBeInTheDocument()
+
+      // One that could not be kept is not said to be.
+      kept.save.mockRejectedValue(new Error('full'))
+      fake.bridge.start.mockResolvedValue('1766650000001')
+      fireEvent.click(screen.getByRole('tab', { name: 'تسميع جديد' }))
+      fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '2' } })
+      fireEvent.click(screen.getByRole('button', { name: 'ابدأ التسميع' }))
+      await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+      const told = screen.queryAllByText('حُفظ التسميع في «تسميعاتي»').length
+      hear(recital, { from: 1, to: 16 })
+      expect(await screen.findByText('تعذّر حفظ هذا التسميع على الجهاز')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'تم' }))
+      expect(screen.queryAllByText('حُفظ التسميع في «تسميعاتي»').length).toBeLessThanOrEqual(told)
     })
 
     test('a recording that comes to nothing is let go of: finished with no word said, or given up', async () => {
@@ -1381,7 +1416,8 @@ describe('reciting from memory', () => {
       unmount()
       render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single', reciteKeep: false }} />)
       fireEvent.click(screen.getByRole('button', { name: 'التسميع' }))
-      fireEvent.click(await screen.findByRole('button', { name: /الملك: من ١ إلى ٢/ }))
+      fireEvent.click(await screen.findByRole('tab', { name: 'تسميعاتي (١)' }))
+      fireEvent.click(await screen.findByRole('button', { name: /الملك، الآيات ١ إلى ٢/ }))
       fireEvent.click(screen.getByRole('button', { name: 'أعد تسميع الآية' }))
       await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(2))
       expect(bridge.start).toHaveBeenLastCalledWith(false, undefined)

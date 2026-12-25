@@ -479,6 +479,69 @@
   flex: 1;
 }
 
+/* One main button, and a quiet one under it. */
+.panel-foot.is-stacked {
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 12px 6px;
+}
+
+.panel-foot.is-stacked .button {
+  flex: none;
+}
+
+.text-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.reader .text-button {
+  color: var(--muted);
+}
+
+/* A row that opens what is folded under it. */
+.disclosure-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+
+.disclosure-note {
+  margin-inline-start: auto;
+  font-size: 13px;
+}
+
+.reader .disclosure-note {
+  color: var(--muted);
+}
+
+.disclosure {
+  flex: none;
+  color: var(--muted);
+  transition: transform 160ms;
+}
+
+.disclosure-row .disclosure:last-child:nth-child(2) {
+  margin-inline-start: auto;
+}
+
+[aria-expanded='true'] > .disclosure {
+  transform: rotate(180deg);
+}
+
 .panel-choice {
   display: flex;
   align-items: center;
@@ -1618,27 +1681,6 @@
   }
 }
 
-/* And the bar glows rose a moment. */
-.recite-flash {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  animation: recite-flash 1.8s ease-out forwards;
-}
-
-@keyframes recite-flash {
-  0%,
-  20% {
-    background: color-mix(in srgb, var(--mark-wrong) 22%, transparent);
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--mark-wrong) 60%, transparent);
-  }
-  100% {
-    background: transparent;
-    box-shadow: inset 0 0 0 1.5px transparent;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .recite-alert {
     display: none;
@@ -1746,39 +1788,6 @@
   color: var(--muted);
 }
 
-.issue {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--paper);
-}
-
-.issue-place {
-  align-self: flex-start;
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-color: var(--line);
-  text-underline-offset: 5px;
-  cursor: pointer;
-}
-
-.issue ul {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .issue-word {
   --outcome: var(--mark-wrong);
   display: flex;
@@ -1837,22 +1846,18 @@
 }
 
 .issue-heard {
+  margin: 0;
+  font-size: 13px;
   color: var(--muted);
 }
 
 .issue-fixed {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   margin: 0;
   color: var(--mark-right);
   font-weight: 600;
-}
-
-.issue-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .recite-error {
@@ -3088,6 +3093,12 @@
   border-radius: 20px 20px 0 0;
   box-shadow: 0 -4px 20px rgb(0 0 0 / 12%);
   animation-name: sheet-in;
+}
+
+/* Enough of it for what it holds, its foot in sight; its tabs stay in place from one to the other. */
+.reader.is-phone.is-upright .side-panel.is-sheet[data-tab='recite'] {
+  min-height: min(85%, 416px);
+  max-height: min(85%, 600px);
 }
 
 @keyframes sheet-in {

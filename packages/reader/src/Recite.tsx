@@ -35,6 +35,7 @@ import {
 import { Eye, Lightbulb, Mic, MicOff, Square } from 'lucide-react'
 
 import { useReader } from './context.tsx'
+import type { Strings } from './i18n.ts'
 import type { ReaderData, ReciteBridge } from './platform.ts'
 import { nudge, wakeSound } from './sound.ts'
 import { takesWith, toKept, type Takes } from './takes.ts'
@@ -114,7 +115,8 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   const heardRight = useRef(new Set<number>())
   // The printed words shown before they were recited.
   const [shown, setShown] = useState(NONE)
-  const [level, setLevel] = useState(0)
+  // How loud the mic is, a dozen times a second: put on what shows it, with nothing drawn again.
+  const meter = useRef<HTMLSpanElement>(null)
   const [model, setModel] = useState<ModelState>()
   const [error, setError] = useState<string>()
   const [review, setReview] = useState<Review>()
@@ -193,6 +195,8 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   )
   // Whether a recital's sound could not be kept.
   const [isNotKept, setIsNotKept] = useState(false)
+  // The recording last kept with its review.
+  const [savedAs, setSavedAs] = useState<string>()
 
   const quiet = useRef(isQuiet)
   quiet.current = isQuiet
@@ -239,9 +243,8 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         }
       }),
       ...(bridge.onHearing ? [bridge.onHearing(said => isHeard() && keep(followSoFar(followingRef.current, said, expectedRef.current, text.current.isFree, text.current.beyond)))] : []),
-      bridge.onLevel(setLevel),
+      bridge.onLevel(level => meter.current?.style.setProperty('--level', String(level))),
       bridge.onEnded(failure => {
-        setLevel(0)
         closed.current()
         // The mic failed as soon as it opened: `begin` is still to hear that it did.
         if (phaseRef.current === 'starting') {
@@ -469,7 +472,11 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   useEffect(() => {
     setIsNotKept(false)
     if (review?.recording !== undefined) {
-      bridge?.kept?.save(review.recording, toKept(review)).catch(() => setIsNotKept(true))
+      const { recording } = review
+      bridge?.kept?.save(recording, toKept(review)).then(
+        () => setSavedAs(recording),
+        () => setIsNotKept(true),
+      )
     }
   }, [review, bridge])
   /** Goes over a recital kept before. */
@@ -619,7 +626,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     /** The mic is open, or opening, or hearing the last of it. */
     isBusy: isBusy(phase),
     range,
-    level,
+    meter,
     model,
     error,
     alerts,
@@ -637,6 +644,8 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     reopen,
     kept: bridge?.kept,
     isNotKept,
+    /** Whether the review in sight is kept, with its sound. */
+    isSaved: review?.recording !== undefined && review.recording === savedAs,
     stop,
     close: giveUp,
     cancel,
@@ -650,6 +659,12 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
 }
 
 export type ReciteSession = ReturnType<typeof useRecite>
+
+/** What the app says, on a phone, of a mic its owner did not allow. */
+const MIC_REFUSED = 'the microphone is not allowed'
+export const reciteErrorText = (t: Strings, error: string) => (error.includes(MIC_REFUSED) ? t.reciteMicRefused : error)
+
+export const mistakesOf = ({ counts, extras }: Review) => counts.wrong + counts.missed + extras.length
 
 /** While reciting: where the reciter has got to, how it is going, the help to ask for, and finish. */
 export function ReciteDock({ recite }: { recite: ReciteSession }) {
@@ -675,12 +690,11 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
 
   return (
     <div className="dock is-reciting" role="region" aria-label={t.recite}>
-      {recite.alerts > 0 ? <span key={recite.alerts} className="recite-flash" aria-hidden="true" /> : null}
       <span className="sr-only" role="status">
-        {title} {isHeld ? t.reciteHeld : isQuiet ? '' : mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}
+        {title} {isHeld ? t.reciteHeld : isQuiet ? '' : mistakes > 0 ? t.reciteMistakes(mistakes, n(mistakes)) : t.reciteNoMistakes}
       </span>
       <div className="dock-status">
-        <span className={`recite-mic${isListening ? ' is-live' : ''}${isReady ? ' is-ready' : ''}`} style={{ ['--level' as string]: recite.level }} aria-hidden="true">
+        <span className={`recite-mic${isListening ? ' is-live' : ''}${isReady ? ' is-ready' : ''}`} ref={recite.meter} aria-hidden="true">
           {isQuiet ? <MicOff size={18} /> : <Mic size={18} />}
           {recite.alerts > 0 ? <span key={recite.alerts} className="recite-alert" /> : null}
         </span>
@@ -692,9 +706,7 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
             <span>{hasNext ? t.quietHint : t.quietOver}</span>
           ) : (
             <span className="recite-counts">
-              <span className={mistakes > 0 ? 'is-wrong' : ''}>{mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}</span>
-              {counts.shown > 0 ? <span className="is-shown">{t.reciteHinted(n(counts.shown))}</span> : null}
-              {counts.unclear > 0 ? <span className="is-unclear">{t.reciteUnclear(n(counts.unclear))}</span> : null}
+              <span className={mistakes > 0 ? 'is-wrong' : ''}>{mistakes > 0 ? t.reciteMistakes(mistakes, n(mistakes)) : t.reciteNoMistakes}</span>
             </span>
           )}
         </span>

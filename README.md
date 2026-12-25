@@ -197,17 +197,18 @@ word comes back as you reach it: plain when right, underlined with a red wave wh
 another word, with two red lines when you skipped it, and with amber dots when the model
 could not make it out clearly enough to say. Miss a word, some words or an ayah, or say another
 word, and the recital waits there: the word is marked in red, still hidden, nothing you say past
-it shows, and it goes on once you say it, from the word itself or from earlier in the ayah. A quiet sound marks each mistake (you can turn it off
-before you begin). The page turns as you go.
+it shows, and it goes on once you say it, from the word itself or from earlier in the ayah. A
+quiet sound marks each mistake (you can turn it off in **Options**, before you begin). The page
+turns as you go.
 
 Stuck? The large **Next word** button (H) shows the next one, as does touching its outlined
 place on the page, and **Show ayah** shows the rest of the ayah. A word
 shown to you need not be said to go on; it keeps an outline and is counted apart, never as right.
 
-Reaching the last word, or **Finish**, shows how it went: each ayah to go over, with the words
-in it and what was heard, to listen to or to recite again. Every ayah you recited can be played
-back in your own voice, and compared: yours, then the reciter's. The last 20 recitals are kept,
-to open again or delete; turn **Keep my voice** off, and none is.
+Reaching the last word, or **Finish**, shows how it went: a row for each ayah, those to go over
+first, with **My recital** to hear yourself. Open a row to compare your voice with the reciter's,
+to see what was heard, or to recite the ayah again. The last 20 recitals are in the panel's **My
+recitals** tab, to open again or delete; turn **Save my voice** off in **Options**, and none is.
 
 **Practise without the microphone** hides the same ayahs and leaves the checking to you: say
 them, and show each word when you need it. It needs no download, and works in the extension too.
@@ -477,7 +478,8 @@ needs CMake (`brew install cmake`, or your system's package), and on Linux the A
 (`libasound2-dev`) for the mic. To try reciting from memory in `tauri dev` without the
 download, set `MUSHAF_RECITE_MODEL` to a converted model file. `cargo test -p mushaf-desktop
 hears_a_recording -- --ignored --nocapture` runs a recording (`RECITE_PCM`, raw 16 kHz mono
-f32) through the model window by window.
+f32) through the model window by window; with `RECITE_EVENTS=<file>` it writes when each word
+would be told of, and with `RECITE_TAKES=0.38,0.028` it takes as long over it as an iPhone 11.
 
 The data build fails without writing anything when the data doesn't add up: 604 pages,
 6236 ayahs in reading order, every glyph code present in its page font, no line
