@@ -1219,13 +1219,12 @@ const NEAR_END = 80
 
 /**
  * Whether words heard go on past the last word to recite, into what the text has after it:
- * from its beginning, three words of it or all that was said last; right after the last words
- * to recite, or else not as much of these themselves, begun again.
+ * from its beginning, three words of it or all that was said last, and not as much of the
+ * words to recite themselves, begun again.
  */
 function goesPast(words: string[], expected: string[], after: string[]): boolean {
   const said = words.slice(-NEAR_END).map(plain)
   const own = expected.slice(-NEAR_END)
-  const ending = expected.slice(-2)
   const alike = (from: number, text: string[], at: number) => {
     let count = 0
     while (from + count < said.length && at + count < text.length && isAlike(said[from + count] as string, text[at + count] as string)) {
@@ -1238,10 +1237,56 @@ function goesPast(words: string[], expected: string[], after: string[]): boolean
   return said.some((_, i) => {
     const on = alike(i, after, 0)
 
-    const isAfterEnd = i >= ending.length && ending.every((word, k) => isAlike(said[i - ending.length + k] as string, word))
 
-    return on > 0 && (on >= 3 || i + on === said.length) && (isAfterEnd || own.every((_, at) => alike(i, own, at) < on))
+    return on > 0 && (on >= 3 || i + on === said.length) && own.every((_, at) => alike(i, own, at) < on)
   })
+}
+
+// The most words left out going on past the end, for it to be a going on at all.
+const LEFT_OUT = 3
+
+/** Of words said once the text was said to its end, those that are neither what it has `after` it nor of it again. */
+function strayAfter(words: string[], text: string[], after: string[]): string[] {
+  const all = words.filter(word => !isUnsure(word)).map(plain)
+  const alike = inStretch(all, text.slice(-NEAR_END))
+  if (alike >= Math.min(2, all.length) && alike * 2 >= all.length) {
+    return []
+  }
+  const on = grade(after, words)
+  const start = on.grades.findIndex(isSaid)
+
+  return start < 0 || start > LEFT_OUT ? all : on.extras.filter(run => run.at <= start).flatMap(run => run.words)
+}
+
+/**
+ * The same as `grade`, of words that say the text to its end and then more: the text is
+ * judged on what was said up to there. Of the places it may have ended, the one that
+ * leaves the fewest mistakes. Nothing, if they do not say it to its end.
+ */
+function gradeToEnd(text: string[], words: string[], isFree: IsFree, after: string[]): ReturnType<typeof grade> | undefined {
+  const ending = text.slice(-2)
+  let best: ReturnType<typeof grade> | undefined
+  let fewest = Infinity
+  for (let end = Math.max(ending.length, words.length - NEAR_END); ending.length > 0 && end < words.length; end++) {
+    const said = words.slice(0, end)
+    // An ayah after it may end as it does.
+    if (!ending.every((word, k) => isAlike(plain(said[end - ending.length + k] as string), word)) || goesPast(said, text, after)) {
+      continue
+    }
+    const graded = grade(text, said, isFree)
+    if (graded.reached < text.length || !isSaid(graded.grades.at(-1))) {
+      continue
+    }
+    const stray = strayAfter(words.slice(end), text, after)
+    const mistakes = graded.grades.filter((grade, i) => !isSaid(grade) && !isFree(i)).length + graded.extras.reduce((sum, run) => sum + run.words.length, stray.length)
+    if (mistakes < fewest) {
+      fewest = mistakes
+      best =
+        stray.length === 0 ? graded : { ...graded, extras: [...graded.extras, { at: text.length, words: stray }], extra: graded.extra + stray.length }
+    }
+  }
+
+  return best
 }
 
 // The words to recite with those after them, the same array each time.
@@ -1264,8 +1309,9 @@ const wholeOf = (expected: string[], after: string[]) => {
 const gradeFrom = (following: Following, expected: string[], words: string[], isFree: IsFree, after: string[]): ReturnType<typeof grade> => {
   const { from } = following
   const said = saidFrom(following, expected, words, isFree)
-  if (!goesPast(said, expected, after)) {
-    return grade(restOf(expected, from), said, i => isFree(from + i))
+  const toEnd = gradeToEnd(restOf(expected, from), said, i => isFree(from + i), after)
+  if (toEnd || !goesPast(said, expected, after)) {
+    return toEnd ?? grade(restOf(expected, from), said, i => isFree(from + i))
   }
   const graded = grade(restOf(wholeOf(expected, after), from), said, i => isFree(from + i))
   const left = expected.length - from

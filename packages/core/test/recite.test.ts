@@ -565,6 +565,10 @@ describe('a recital waits at the first word missed', () => {
     // Another ayah is another one, though the text has it further on.
     expect(only(112, 1, 'قل الله أحد', 'قل أعوذ برب الفلق', 'هو الله أحد').extras).toHaveLength(1)
     expect(only(112, 1, 'قل هو الله أحد قل أعوذ برب الفلق').extras).toHaveLength(1)
+    expect(only(112, 1, 'قل هو الله أحد والعصر الله الصمد').extras.map(run => run.words)).toEqual([['والعصر']])
+    // A word of what follows heard as two is no mistake in what was to be said.
+    const split = only(37, 38, 'إنكم لذائقو العذاب الأليم و ما تجزون إلا ما كنتم تعملون')
+    expect(split).toMatchObject({ reached: split.whole, heldAt: undefined, extras: [] })
   })
 
   test('a word on its own after an ayah shown is heard', () => {

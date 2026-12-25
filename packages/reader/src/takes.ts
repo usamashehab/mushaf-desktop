@@ -38,12 +38,18 @@ export function takesWith(takes: Takes, words: ReciteWord[], tokens: string[], t
     return takes
   }
   const next = new Map(takes)
-  // The last word come to, what was said after it is of what the text has there.
-  const to = got === words.length ? tokens.length : got
+  // The last word come to, what was said after it may be what the text has there: if as much
+  // of the words to recite is found so.
+  const placed = (from: number) => {
+    const own = placesIn(text, tokens, from, Math.max(from, got))
+    const withAfter = got === words.length ? placesIn(text, tokens, from, tokens.length).filter(place => place.index < got) : []
+
+    return withAfter.length >= own.length ? withAfter : own
+  }
   // Gone on with from where they were, if that is as much of it as from the ayah's start: a
   // word said there may be the ayah's first one too.
-  const [all, goneOn] = [placesIn(text, tokens, start, to), placesIn(text, tokens, came, Math.max(came, to))]
-  const places = (goneOn.length >= all.length ? goneOn : all).filter(place => place.index < words.length)
+  const [all, goneOn] = [placed(start), placed(came)]
+  const places = goneOn.length >= all.length ? goneOn : all
   if (ayah !== undefined && !text.startsWith(CUT) && places.some(place => place.index === start)) {
     next.delete(ayah)
   }

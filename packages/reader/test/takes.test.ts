@@ -66,6 +66,24 @@ describe("an ayah's place in a recital's sound", () => {
     expect(takes.get(14)).toMatchObject([{ from: 0, to: 23 }])
   })
 
+  test('is of the words to recite, though the text after them has the same, or another ayah is said', () => {
+    const index = reciteIndex(searchText as SearchText, layout as unknown as PackLayout)
+    const ofAyah = (surah: number, ayah: number) => {
+      const words = index.words({ surah, ayah }, { surah, ayah })
+
+      return { words, own: words.map(word => word.token), tokens: [...words.map(word => word.token), ...index.after({ surah, ayah })] }
+    }
+    const same = ofAyah(55, 47)
+    const begun = takesWith(none, same.words, same.tokens, same.own.slice(0, 2).join(' '), { from: 0, to: 2 }, 0, 2)
+    expect(takesWith(begun, same.words, same.tokens, same.own.join(' '), { from: 3, to: 7 }, 2, 4).get(47)).toMatchObject([{ from: 3, to: 7 }])
+    const ikhlas = ofAyah(112, 1)
+    const heard = (more: string) => takesWith(none, ikhlas.words, ikhlas.tokens, `${ikhlas.own.join(' ')} ${more}`, { from: 0, to: 10 }, 0, 4).get(1)?.[0]
+    for (const more of ['قل أعوذ برب الفلق', 'الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد']) {
+      expect(heard(more)?.from).toBe(0)
+      expect(heard(more)?.to).toBeLessThan(6)
+    }
+  })
+
   test('has no words said past a mistake, nor an ayah gone back to', () => {
     const at = upTo(1)
     const stopped = takesWith(none, words, tokens, [said(0, at), said(upTo(2), upTo(3))].join(' '), { from: 0, to: 9 }, 0, at)
