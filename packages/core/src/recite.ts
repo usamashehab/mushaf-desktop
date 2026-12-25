@@ -219,6 +219,17 @@ export function reciteIndex(searchText: SearchText, layout: PackLayout) {
 
       return words
     },
+    /** What comes after an ayah, as a reciter goes on to it: 60 words or more, a basmala before each surah. */
+    after({ surah, ayah }: AyahRef): string[] {
+      const tokens: string[] = []
+      const last = order.get(`${surah}:${ayah}`) ?? Infinity
+      for (let i = last + 1; i < searchText.ayahs.length && tokens.length < 60; i++) {
+        const [surah, ayah] = searchText.ayahs[i] as SearchText['ayahs'][number]
+        tokens.push(...(ayah === 1 && surah !== 9 ? BASMALA : []), ...wordsOf(i).map(word => word.token))
+      }
+
+      return tokens
+    },
   }
 }
 
@@ -1246,12 +1257,12 @@ function heldBack(following: Following, expected: string[], isFree: IsFree): Fol
   const stopped = { ...following, heard: [], isHeld: true, isPast: false, stops: stops + 1 }
   const isAhead = ahead || (stray !== undefined && isFromAhead(stray.words, expected, from + at))
   if (isHeld && at === 0) {
-    // Another text said while waited at is told of too, once.
-    const isNew = stray && !isAhead && !kept.extras.some(run => run.at === from && run.words.join(' ') === stray.words.join(' '))
+    // Another text said while waited at is told of too, once: whole, though a word of it is one of these.
+    const said = saidFrom(following, expected, words, isFree).filter(word => !isUnsure(word))
+    const isOther = notInText(part).length > 0 && !isAhead && !isFromAhead(said, expected, from)
+    const isNew = isOther && !kept.extras.some(run => run.at === from && run.words.join(' ') === said.join(' '))
 
-    return isNew
-      ? { ...stopped, kept: { ...kept, extras: [...kept.extras, { ...stray, at: from }], extra: kept.extra + stray.words.length } }
-      : stopped
+    return isNew ? { ...stopped, kept: { ...kept, extras: [...kept.extras, { at: from, words: said }], extra: kept.extra + said.length } } : stopped
   }
   const mistake =
     slip >= 0 ? { grade: part.grades[slip] ?? 'missed', heardAs: part.heardAs[slip] } : isAhead ? { grade: 'missed' as const, heardAs: undefined } : undefined
@@ -1366,7 +1377,8 @@ function isStray(words: string[], following: Following, expected: string[], isFr
     return false
   }
   const at = textOf(following, expected, isFree).from
-  const near = expected.slice(Math.max(0, at - 5), at + 8)
+  const next = at + freeFrom(at, expected, isFree)
+  const near = [...expected.slice(Math.max(0, at - 5), at + 8), ...expected.slice(next, next + 8)]
 
   return !near.some(token => isAlike(word, token) || soundsLike(word, token) >= 0.5)
 }
@@ -1408,8 +1420,11 @@ export const followEnd = (following: Following, expected: string[], isFree: IsFr
  * How the recital followed so far compares with the text. Of the stretch going on, only
  * the words said show yet, one after another: the model hears it again at its pause, more
  * carefully, before a word of it is called a mistake. Past a word not said, none shows.
+ *
+ * Only the first `length` words are to be recited. What the text has after them, if given,
+ * is where a reciter goes on to without a pause: no mistake, nor a word of those left out.
  */
-export function recitalOf(following: Following, expected: string[], isFree: IsFree = NONE_FREE): Recital {
+export function recitalOf(following: Following, expected: string[], isFree: IsFree = NONE_FREE, length = expected.length): Recital {
   const { from, kept, slips, passed, isHeld } = following
   // Its last words, if the model was not sure of them, not yet: from the start of a word,
   // or a breath, it may write the word that comes next in the text, not yet said.
@@ -1444,12 +1459,12 @@ export function recitalOf(following: Following, expected: string[], isFree: IsFr
   }
 
   return {
-    grades,
-    heardAs,
-    reached,
+    grades: grades.slice(0, length),
+    heardAs: heardAs.slice(0, length),
+    reached: Math.min(reached, length),
     extra: kept.extra + before.extra,
-    extras: [...kept.extras, ...before.extras.map(run => ({ ...run, at: from + run.at }))],
-    heldAt: isHeld && reached === from && !isFree(from) ? from : undefined,
+    extras: [...kept.extras, ...before.extras.map(run => ({ ...run, at: from + run.at }))].filter(run => run.at <= length),
+    heldAt: isHeld && reached === from && from < length && !isFree(from) ? from : undefined,
   }
 }
 

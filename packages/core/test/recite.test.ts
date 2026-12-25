@@ -535,6 +535,34 @@ describe('a recital waits at the first word missed', () => {
     const went = recited([112, 1], [112, 1], ['قل الله أحد', 'والعصر', 'هو الله أحد'])
     expect(went).toMatchObject({ reached: 4, heldAt: undefined })
     expect(went.extras).toHaveLength(1)
+    // With a word of it that is the text's too.
+    expect(recited([112, 1], [112, 1], ['قل الله أحد', 'إذا جاء نصر الله والفتح', 'هو الله أحد']).extras).toHaveLength(1)
+  })
+
+  test('gone on past the last ayah chosen, that ayah is judged on its own words', () => {
+    // The ayah alone, with what comes after it, as the app gives it.
+    const only = (surah: number, ayah: number, said: string) => {
+      const own = tokens([surah, ayah], [surah, ayah])
+      const all = [...own, ...index.after({ surah, ayah })]
+
+      return { ...recitalOf(followStretch(NOT_FOLLOWING, said, all), all, undefined, own.length), whole: own.length }
+    }
+    // Its last word, left out, is not the one a later ayah ends with.
+    expect(only(112, 1, 'قل هو الله الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد')).toMatchObject({ reached: 3, heldAt: 3 })
+    for (const [surah, ayah] of [[37, 38], [40, 64], [112, 1], [113, 5]] as const) {
+      const own = tokens([surah, ayah], [surah, ayah])
+      const went = only(surah, ayah, [...own, ...index.after({ surah, ayah }).slice(0, 14)].join(' '))
+      expect(went).toMatchObject({ reached: went.whole, heldAt: undefined, extras: [] })
+      expect(went.grades.every(grade => grade === 'ok')).toBe(true)
+    }
+  })
+
+  test('a word on its own after an ayah shown is heard', () => {
+    const shown = tokens([2, 5], [2, 5]).map((_, i) => i)
+    const rest = tokens([2, 6], [2, 6])
+    const went = recited([2, 5], [2, 6], ['', 'إن', rest.slice(1).join(' ')], shown)
+    expect(went).toMatchObject({ reached: went.whole, heldAt: undefined })
+    expect(went.grades.slice(shown.length).every(grade => grade === 'ok')).toBe(true)
   })
 
   test('a long recital after a stop is followed as fast as one without', () => {

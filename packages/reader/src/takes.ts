@@ -27,17 +27,21 @@ const CUT = '…'
 
 /**
  * The takes with what a stretch adds: the ayah the reciter was in when it began, at word
- * `came`, up to word `got`, which it brought them to. An ayah gone on with after a mistake
- * has both in its take; one begun again from its first word is begun again in it too.
+ * `came`, up to word `got`, which it brought them to; of `tokens`, the words to recite and
+ * what the text has after them. An ayah gone on with after a mistake has both in its take;
+ * one begun again from its first word is begun again in it too.
  */
-export function takesWith(takes: Takes, words: ReciteWord[], text: string, at: Span, came: number, got: number): Takes {
+export function takesWith(takes: Takes, words: ReciteWord[], tokens: string[], text: string, at: Span, came: number, got: number): Takes {
   const ayah = words[Math.min(came, words.length - 1)]?.ayah
   const start = words.findIndex(word => word.ayah === ayah)
   if (got <= start) {
     return takes
   }
   const next = new Map(takes)
-  const places = placesIn(text, words.map(word => word.token), start, got)
+  // Gone on with from where they were, if that is as much of it as from the ayah's start: a
+  // word said there may be the ayah's first one too.
+  const [all, goneOn] = [placesIn(text, tokens, start, got), placesIn(text, tokens, came, Math.max(came, got))]
+  const places = (goneOn.length >= all.length ? goneOn : all).filter(place => place.index < words.length)
   if (ayah !== undefined && !text.startsWith(CUT) && places.some(place => place.index === start)) {
     next.delete(ayah)
   }
