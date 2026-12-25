@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, test } from 'vitest'
 
-import { afterLast, afterSettled, followSoFar, followStretch, gradeRecital, NOT_FOLLOWING, recitalOf, hearAgain, hearingSoFar, isNoise, NO_HEARING, notInText, placesIn, positionsOf, withStart, reciteIndex, reciteTokens, tally, withoutFormulas, type PackLayout, type SearchText } from '../src/index.ts'
+import { afterLast, afterSettled, followSoFar, followStretch, type Following, gradeRecital, NOT_FOLLOWING, recitalOf, hearAgain, hearingSoFar, isNoise, NO_HEARING, notInText, placesIn, positionsOf, withStart, reciteIndex, reciteTokens, tally, withoutFormulas, type PackLayout, type SearchText } from '../src/index.ts'
 
 const read = <T>(path: string) => JSON.parse(readFileSync(new URL(`../../../data/${path}`, import.meta.url), 'utf8')) as T
 const searchText = read<SearchText>('search-text.json')
@@ -582,17 +582,26 @@ describe('a recital waits at the first word missed', () => {
     expect(went.grades.slice(shown.length).every(grade => grade === 'ok')).toBe(true)
   })
 
-  test('a long recital after a stop is followed as fast as one without', () => {
+  test('a long recital after a stop is followed as fast as one without', { timeout: 30_000 }, () => {
     const text = tokens([2, 1], [2, 200])
-    let following = followStretch(NOT_FOLLOWING, [...text.slice(0, 4), ...text.slice(5, 12)].join(' '), text)
-    expect(following.isHeld).toBe(true)
-    for (let i = 4; i < 1600; i += 12) {
-      following = followStretch(following, text.slice(i, i + 12).join(' ').replace('بالغيب', 'وبالغيب؟'), text)
+    const upTo = (start: Following, from: number) => {
+      let following = start
+      for (let i = from; i < 1600; i += 40) {
+        following = followStretch(following, text.slice(i, Math.min(i + 40, 1600)).join(' ').replace('بالغيب', 'وبالغيب؟'), text)
+      }
+
+      return following
     }
-    const started = performance.now()
-    expect(recitalOf(following, text).reached).toBe(1600)
-    // It took a second and more.
-    expect(performance.now() - started).toBeLessThan(200)
+    const took = (following: Following) => {
+      const started = performance.now()
+      expect(recitalOf(following, text).reached).toBe(1600)
+
+      return performance.now() - started
+    }
+    const stopped = followStretch(NOT_FOLLOWING, [...text.slice(0, 4), ...text.slice(5, 12)].join(' '), text)
+    expect(stopped.isHeld).toBe(true)
+    // It took tens of times as long: whatever the machine, not near that.
+    expect(took(upTo(stopped, 4))).toBeLessThan(took(upTo(NOT_FOLLOWING, 0)) * 5 + 50)
   })
 
   test('said, from the word itself or from before it, the recital goes on; the mistake stays one', () => {
