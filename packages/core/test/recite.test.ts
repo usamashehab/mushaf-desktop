@@ -548,10 +548,10 @@ describe('a recital waits where words were left out', () => {
   })
 
   test('several words heard otherwise in a row, or a talk nearby the model is not sure of, do not stop it', () => {
-    const garbled = [...text.slice(0, 9), 'خذ؟', 'من؟', 'يخلعوا؟', 'الا؟', ...text.slice(13, 20)]
+    const garbled = [...text.slice(0, 9), 'زيتون؟', 'رمان؟', 'تفاح؟', 'نخيل؟', ...text.slice(13, 20)]
     expect(seen(after(garbled)).heldAt).toBeUndefined()
     expect(recitalOf(after(garbled), text).reached).toBe(20)
-    const nearby = after(text.slice(0, 9), reciteTokens('فانصط؟ بعد؟ وطعلك؟ العصة؟ هنا؟'), text.slice(9, 20))
+    const nearby = after(text.slice(0, 9), reciteTokens('زيتون؟ رمان؟ تفاح؟ نخيل؟ أعناب؟'), text.slice(9, 20))
     expect(seen(nearby)).toEqual({ heldAt: undefined, shown: 20 })
   })
 
