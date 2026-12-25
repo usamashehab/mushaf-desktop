@@ -143,18 +143,27 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   // An ayah recited again is to be said with no help: its first word is not given.
   const given = useMemo(() => (showFirstWords && !isRetrying ? firstWords(words) : NONE), [showFirstWords, isRetrying, words])
   // A word in sight need not be said to go on.
-  const isFree = useCallback(
-    (i: number) => {
-      const key = printedKey(words[i] as ReciteWord)
+  const isFree = useMemo(() => {
+    const inSight = words.map(word => shown.has(printedKey(word)) || given.has(printedKey(word)))
 
-      return shown.has(key) || given.has(key)
-    },
-    [words, shown, given],
+    return (i: number) => inSight[i] === true
+  }, [words, shown, given])
+  // The ayahs after the last to recite: gone on to in the same breath, they are no mistake.
+  const beyond = useMemo(
+    () => (range && index ? [1, 2, 3].flatMap(i => index.words({ surah: range.surah, ayah: range.to + i }, { surah: range.surah, ayah: range.to + i })) : []),
+    [range, index],
   )
-  const recital: Recital | undefined = useMemo(
-    () => (range && index ? recitalOf(following, expected, isFree) : undefined),
-    [range, index, following, expected, isFree],
-  )
+  const recital: Recital | undefined = useMemo(() => {
+    if (!range || !index) {
+      return undefined
+    }
+    const recital = recitalOf(following, expected, isFree)
+    // What of them the text recited has too was left out already: they may begin anywhere in what is left.
+    const isGoneOn = (said: string[]) => beyond.some((_, from) => said.every((word, i) => word === beyond[from + i]?.token))
+    const extras = recital.extras.filter(run => run.at < words.length || !isGoneOn(run.words))
+
+    return { ...recital, extras }
+  }, [range, index, following, expected, isFree, words, beyond])
   // The same as last drawn, for the mic's events.
   const text = useRef({ words, isFree })
   text.current = { words, isFree }
@@ -184,6 +193,16 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     })
     void bridge?.stop()
   }, [bridge])
+
+  /** Lets go of a recording that came to nothing, once the mic is closed. */
+  const discard = useCallback(
+    (id: string) => {
+      void closing.current.then(() => bridge?.kept?.remove(id)).catch(() => {})
+    },
+    [bridge],
+  )
+  // Whether a recital's sound could not be kept.
+  const [isNotKept, setIsNotKept] = useState(false)
 
   const quiet = useRef(isQuiet)
   quiet.current = isQuiet
@@ -229,7 +248,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
           stop()
         }
       }),
-      ...(bridge.onHearing ? [bridge.onHearing(said => isHeard() && keep(followSoFar(followingRef.current, said, expectedRef.current)))] : []),
+      ...(bridge.onHearing ? [bridge.onHearing(said => isHeard() && keep(followSoFar(followingRef.current, said, expectedRef.current, text.current.isFree)))] : []),
       bridge.onLevel(setLevel),
       bridge.onEnded(failure => {
         setLevel(0)
@@ -301,8 +320,8 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       told.current = 0
       setAlerts(0)
       // An ayah recited again goes on in the recital's own recording, if it has one.
-      const into = retry ? reviewRef.current?.recording : undefined
-      const isToKeep = retry ? into !== undefined : isKept
+      const into = retry && isKept ? reviewRef.current?.recording : undefined
+      const isToKeep = isKept && (!retry || into !== undefined)
       recording.current = undefined
       takes.current = new Map()
       keep(NOT_FOLLOWING)
@@ -321,8 +340,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       endedEarly.current = undefined
       const opened = bridge.start(isToKeep, into)
       opening.current = opened.catch(() => {})
+      let id: string | null | void = null
       try {
-        const id = await opened
+        id = await opened
         const ended = endedEarly.current as { failure: string | null } | undefined
         if (ended) {
           throw ended.failure ?? 'the microphone closed'
@@ -333,15 +353,21 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
           go('listening')
         } else {
           closeMic()
+          if (id && !into) {
+            discard(id)
+          }
         }
       } catch (failure) {
+        if (id && !into) {
+          discard(id)
+        }
         if (mine === attempt.current) {
           setError(String(failure))
           go(retry && wasDone ? 'done' : 'off')
         }
       }
     },
-    [bridge, index, keep, go, closeMic, isKept],
+    [bridge, index, keep, go, closeMic, isKept, discard],
   )
   const start = useCallback(
     (next: AyahRange, isAlone = false) => {
@@ -360,13 +386,17 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     if (isIn('listening') && !quiet.current) {
       closeMic()
     }
+    if (isBusy(phaseRef.current) && recording.current !== undefined && !isRetry.current) {
+      discard(recording.current)
+    }
+    recording.current = undefined
     go('off')
     setRange(undefined)
     setReview(undefined)
     setShown(NONE)
     keep(NOT_FOLLOWING)
     setError(undefined)
-  }, [keep, go, isIn, closeMic])
+  }, [keep, go, isIn, closeMic, discard])
   close.current = giveUp
 
   /** Gives up the mic while it is opening: back to the review an ayah was being recited again from, if one was. */
@@ -427,6 +457,10 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       return
     }
     const outcomes = outcomesOf(words, recital, shown, given)
+    // No ayah of it to hear: nothing of it is kept.
+    if (recording.current !== undefined && takes.current.size === 0) {
+      discard(recording.current)
+    }
     setReview({
       range,
       reached: recital.reached > 0 ? words[recital.reached - 1] : undefined,
@@ -443,8 +477,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
 
   // Kept beside its sound, and again as its ayahs are recited again.
   useEffect(() => {
+    setIsNotKept(false)
     if (review?.recording !== undefined) {
-      bridge?.kept?.save(review.recording, toKept(review)).catch(() => {})
+      bridge?.kept?.save(review.recording, toKept(review)).catch(() => setIsNotKept(true))
     }
   }, [review, bridge])
   /** Goes over a recital kept before. */
@@ -611,6 +646,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     retry,
     reopen,
     kept: bridge?.kept,
+    isNotKept,
     stop,
     close: giveUp,
     cancel,

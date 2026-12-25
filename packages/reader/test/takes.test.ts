@@ -17,14 +17,14 @@ describe("an ayah's place in a recital's sound", () => {
     const first = takesWith(none, words, said(0, upTo(1)), { from: 1, to: 4 }, 0, upTo(1))
     const both = takesWith(first, words, said(upTo(1), upTo(2)), { from: 5, to: 7 }, upTo(1), upTo(2))
     expect([...both]).toEqual([
-      [1, { from: 1, to: 4, slackFrom: 0, slackTo: 0 }],
-      [2, { from: 5, to: 7, slackFrom: 0, slackTo: 0 }],
+      [1, [{ from: 1, to: 4, slackFrom: 0, slackTo: 0 }]],
+      [2, [{ from: 5, to: 7, slackFrom: 0, slackTo: 0 }]],
     ])
   })
 
   test('is told by its words, two ayahs to a stretch, and one goes on from where the other ends', () => {
     const takes = takesWith(none, words, said(0, upTo(2)), { from: 0, to: 6 }, 0, upTo(2))
-    const [one, two] = [takes.get(1), takes.get(2)]
+    const [one, two] = [takes.get(1)?.[0], takes.get(2)?.[0]]
     expect(one?.to).toBeCloseTo(two?.from ?? 0)
     expect(one?.to).toBeGreaterThan(2)
     expect(one?.to).toBeLessThan(4.5)
@@ -35,8 +35,21 @@ describe("an ayah's place in a recital's sound", () => {
   test('has a mistake and what was said after it, but is begun again with its ayah', () => {
     // Four words, the third missed: stopped at it, then gone on from it.
     const missed = takesWith(none, words, said(0, 2), { from: 0, to: 3 }, 0, 2)
-    expect(takesWith(missed, words, said(2, 4), { from: 5, to: 8 }, 2, 4).get(1)).toMatchObject({ from: 0, to: 8 })
-    expect(takesWith(missed, words, said(0, 4), { from: 5, to: 10 }, 2, 4).get(1)).toMatchObject({ from: 5, to: 10 })
+    expect(takesWith(missed, words, said(2, 4), { from: 5, to: 8 }, 2, 4).get(1)).toMatchObject([{ from: 0, to: 8 }])
+    expect(takesWith(missed, words, said(0, 4), { from: 5, to: 10 }, 2, 4).get(1)).toMatchObject([{ from: 5, to: 10 }])
+  })
+
+  test('leaves out a long silence, and keeps its start when a cut stretch says it once more', () => {
+    const half = takesWith(none, words, said(0, 2), { from: 0, to: 2 }, 0, 2)
+    expect(takesWith(half, words, said(2, 4), { from: 1797, to: 1800 }, 2, 4).get(1)).toMatchObject([
+      { from: 0, to: 2 },
+      { from: 1797, to: 1800 },
+    ])
+    const at = upTo(1)
+    const begun = takesWith(none, words, said(0, at + 1), { from: 0, to: 8 }, 0, at + 1)
+    const start = begun.get(2)?.[0]?.from as number
+    expect(start).toBeLessThan(7)
+    expect(takesWith(begun, words, `… ${said(at, upTo(2))}`, { from: 7.01, to: 12 }, at + 1, upTo(2)).get(2)).toMatchObject([{ from: start, to: 12 }])
   })
 
   test('has no words said past a mistake, nor an ayah gone back to', () => {
@@ -45,7 +58,7 @@ describe("an ayah's place in a recital's sound", () => {
     expect([...stopped.keys()]).toEqual([1])
     const again = takesWith(stopped, words, said(0, upTo(2)), { from: 10, to: 16 }, at, upTo(2))
     expect(again.get(1)).toEqual(stopped.get(1))
-    expect(again.get(2)?.to).toBe(16)
+    expect(again.get(2)?.[0]?.to).toBe(16)
   })
 })
 
@@ -53,9 +66,12 @@ describe('the sound cut out', () => {
   test('is cut where it is quietest', () => {
     const sound = new Int16Array(32_000).fill(5000)
     sound.fill(3, 20_000, 23_000)
-    const at = quietest(sound, 0, sound.length)
-    expect(at).toBeGreaterThan(20_000)
-    expect(at).toBeLessThan(23_000)
+    // From half a sample too: an odd number of them has its middle there.
+    for (const from of [0, 16_000.5]) {
+      const at = quietest(sound, from, sound.length)
+      expect(at).toBeGreaterThan(20_000)
+      expect(at).toBeLessThan(23_000)
+    }
   })
 
   test('is a WAV, made louder if it was quiet', () => {

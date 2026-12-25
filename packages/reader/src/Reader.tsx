@@ -804,6 +804,11 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                   recite={recite}
                   from={reciteFrom ?? active ?? firstAyahHere()}
                   onStart={startReciting}
+                  onOpenKept={kept => {
+                    recitation.stop()
+                    open(pageOf({ surah: kept.range.surah, ayah: kept.range.from }))
+                    recite.reopen(kept)
+                  }}
                   onShow={ayah => {
                     setReviewed(ayah)
                     open(pageOf(ayah), ayah)
@@ -820,11 +825,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                   }}
                   lastShown={reviewed}
                   onQuiet={recitation.stop}
-                  onListen={
-                    platform.library
-                      ? ayah => (recitation.isOn && heard?.ayah === ayah.ayah && heard.surah === ayah.surah ? recitation.stop() : recitation.startAlone(ayah))
-                      : undefined
-                  }
+                  onListen={platform.library ? recitation.startAlone : undefined}
                   listeningTo={recitation.isOn ? heard : undefined}
                   onNewRange={() => setUpReciting()}
                   onDone={endReview}

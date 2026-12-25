@@ -8,16 +8,22 @@ import { placesIn, type AyahRef, type ReciteWord } from '@mushaf/core'
 import type { KeptRecitals, Span } from './platform.ts'
 import type { Review } from './Recite.tsx'
 
-/** Where an ayah was said, in seconds; how far off each end may be, where only the words tell it. */
-export interface Take extends Span {
+/** Some of an ayah said without a long silence, in seconds; how far off each end may be, where only the words tell it. */
+interface Piece extends Span {
   slackFrom: number
   slackTo: number
 }
+/** Where an ayah was said: in one piece, or more, with long silences between. */
+export type Take = Piece[]
 export type Takes = ReadonlyMap<number, Take>
 
 // Between two ayahs said without a pause, the moment is told by how long their words are,
 // then looked for about there: the quietest.
 const SLACK = 1.2
+// A silence as long as this, in seconds, is not played back: a reciter trying to remember.
+const LONG_SILENCE = 3
+/** Before a stretch cut from the last without a pause, which begins with the end of that one. */
+const CUT = '…'
 
 /**
  * The takes with what a stretch adds: the ayah the reciter was in when it began, at word
@@ -32,19 +38,26 @@ export function takesWith(takes: Takes, words: ReciteWord[], text: string, at: S
   }
   const next = new Map(takes)
   const places = placesIn(text, words.map(word => word.token), start, got)
-  if (ayah !== undefined && places.some(place => place.index === start)) {
+  if (ayah !== undefined && !text.startsWith(CUT) && places.some(place => place.index === start)) {
     next.delete(ayah)
   }
+  const said = new Map<number, Piece>()
   for (const place of places) {
     const { ayah } = words[place.index] as ReciteWord
     const long = at.to - at.from
-    const from = { at: at.from + place.start * long, slack: place.start === 0 ? 0 : SLACK }
-    const to = { at: at.from + place.end * long, slack: place.end === 1 ? 0 : SLACK }
-    const before = next.get(ayah)
-    next.set(ayah, {
-      ...(before && before.from <= from.at ? { from: before.from, slackFrom: before.slackFrom } : { from: from.at, slackFrom: from.slack }),
-      ...(before && before.to >= to.at ? { to: before.to, slackTo: before.slackTo } : { to: to.at, slackTo: to.slack }),
-    })
+    const first = said.get(ayah) ?? { from: at.from + place.start * long, slackFrom: place.start === 0 ? 0 : SLACK }
+    said.set(ayah, { from: first.from, slackFrom: first.slackFrom, to: at.from + place.end * long, slackTo: place.end === 1 ? 0 : SLACK })
+  }
+  for (const [ayah, piece] of said) {
+    const before = next.get(ayah) ?? []
+    const last = before.at(-1)
+    if (!last || piece.from - last.to > LONG_SILENCE) {
+      next.set(ayah, [...before, piece])
+    } else {
+      const start = last.from <= piece.from ? last : piece
+      const end = last.to >= piece.to ? last : piece
+      next.set(ayah, [...before.slice(0, -1), { from: start.from, slackFrom: start.slackFrom, to: end.to, slackTo: end.slackTo }])
+    }
   }
 
   return next
@@ -57,7 +70,7 @@ const QUIET = RATE * 0.08
 /** The middle of the quietest moment of some sound, between two places in it. */
 export function quietest(sound: Int16Array, from: number, to: number): number {
   let [best, least] = [Math.round((from + to) / 2), Infinity]
-  for (let at = Math.max(0, from); at + QUIET <= Math.min(sound.length, to); at += QUIET / 4) {
+  for (let at = Math.max(0, Math.round(from)); at + QUIET <= Math.min(sound.length, to); at += QUIET / 4) {
     let loud = 0
     for (let i = at; i < at + QUIET; i += 4) {
       loud += Math.abs(sound[i] as number)
@@ -93,16 +106,30 @@ export function toWav(sound: Int16Array): ArrayBuffer {
   return file.buffer
 }
 
-/** An ayah's take, cut out of the recital's sound. */
-async function cutOut(kept: KeptRecitals, id: string, { from, to, slackFrom, slackTo }: Take): Promise<Blob> {
+/** A piece of the recital's sound, cut where it is quietest. */
+async function cutOut(kept: KeptRecitals, id: string, { from, to, slackFrom, slackTo }: Piece): Promise<Int16Array> {
   const sound = new Int16Array(await kept.sound(id, { from: Math.max(0, from - slackFrom), to: to + slackTo }))
-  const [first, last] = [2 * Math.min(slackFrom, from) * RATE, 2 * slackTo * RATE].map(Math.round) as [number, number]
+  const half = sound.length / 2
+  const start = 2 * Math.min(slackFrom, from) * RATE
+  const end = 2 * slackTo * RATE
 
-  const cut = toWav(
-    sound.subarray(first > 0 ? quietest(sound, 0, Math.min(first, sound.length / 2)) : 0, last > 0 ? quietest(sound, Math.max(sound.length - last, sound.length / 2), sound.length) : undefined),
+  return sound.subarray(
+    start > 0 ? quietest(sound, 0, Math.min(start, half)) : 0,
+    end > 0 ? quietest(sound, Math.max(sound.length - end, half), sound.length) : sound.length,
   )
+}
 
-  return new Blob([cut], { type: 'audio/wav' })
+/** An ayah's take, one piece after another. */
+async function soundOf(kept: KeptRecitals, id: string, take: Take): Promise<Blob> {
+  const pieces = await Promise.all(take.map(piece => cutOut(kept, id, piece)))
+  const whole = new Int16Array(pieces.reduce((sum, piece) => sum + piece.length, 0))
+  let at = 0
+  for (const piece of pieces) {
+    whole.set(piece, at)
+    at += piece.length
+  }
+
+  return new Blob([toWav(whole)], { type: 'audio/wav' })
 }
 
 /** Plays the reciter's own ayahs, one at a time. */
@@ -134,7 +161,7 @@ export function useTakes(kept: KeptRecitals | undefined, review: Review) {
     setPlaying(ayah.ayah)
     setHasFailed(false)
     try {
-      const sound = await cutOut(kept, review.recording, take)
+      const sound = await soundOf(kept, review.recording, take)
       if (mine !== asked.current) {
         return
       }
@@ -165,7 +192,8 @@ export function fromKept(id: string, kept: unknown): Review | undefined {
     review?.v === 1 &&
     review.range !== undefined &&
     review.counts !== undefined &&
-    [review.outcomes, review.extras, review.retries, review.takes].every(Array.isArray)
+    [review.outcomes, review.extras, review.retries, review.takes].every(Array.isArray) &&
+    review.takes?.every(([, take]) => Array.isArray(take))
   if (!isWhole) {
     return undefined
   }

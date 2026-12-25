@@ -104,9 +104,9 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("Mushaf could not start")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                recite::shut_down(app);
-            }
+        .run(|app, event| match event {
+            tauri::RunEvent::Ready => recite::takes::sweep_all(app),
+            tauri::RunEvent::Exit => recite::shut_down(app),
+            _ => {}
         });
 }

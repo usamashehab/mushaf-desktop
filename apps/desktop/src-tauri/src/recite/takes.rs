@@ -11,7 +11,7 @@ use tauri::{ipc, AppHandle, Manager, Runtime};
 
 use super::segment::RATE;
 
-/// The most recitals kept: the oldest goes as a new one begins. A minute is 2 MB.
+/// The most recitals kept: the oldest goes once a new one is over. A minute is 2 MB.
 const MOST: usize = 20;
 const SOUND: &str = "sound.pcm";
 const REVIEW: &str = "review.json";
@@ -31,7 +31,7 @@ impl Take {
         let id = match into {
             Some(id) => id.to_string(),
             None => {
-                prune(folder);
+                sweep(folder);
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|error| error.to_string())?;
                 now.as_millis().to_string()
             }
@@ -76,15 +76,28 @@ fn all(folder: &Path) -> Vec<String> {
     ids
 }
 
-/// Makes room for one more, and lets go of those that came to nothing: with no review.
-fn prune(folder: &Path) {
-    let mut kept = 0;
+/// Lets go of those that came to nothing, with no review: given up, or cut short. Not
+/// while one is being recited.
+fn sweep(folder: &Path) {
     for id in all(folder) {
         let own = folder.join(&id);
-        kept += usize::from(own.join(REVIEW).exists());
-        if kept >= MOST || !own.join(REVIEW).exists() {
+        if !own.join(REVIEW).exists() {
             let _ = std::fs::remove_dir_all(own);
         }
+    }
+}
+
+/// The same, as the app starts.
+pub fn sweep_all<R: Runtime>(app: &AppHandle<R>) {
+    if let Ok(folder) = folder(app) {
+        sweep(&folder);
+    }
+}
+
+/// Lets go of the oldest, past the most kept.
+fn prune(folder: &Path) {
+    for id in all(folder).into_iter().filter(|id| folder.join(id).join(REVIEW).exists()).skip(MOST) {
+        let _ = std::fs::remove_dir_all(folder.join(id));
     }
 }
 
@@ -136,7 +149,9 @@ fn save(folder: &Path, id: &str, review: &serde_json::Value) -> Result<(), Strin
     }
     let partial = own.join("review.part");
     std::fs::write(&partial, review.to_string()).map_err(|error| error.to_string())?;
-    std::fs::rename(partial, own.join(REVIEW)).map_err(|error| error.to_string())
+    std::fs::rename(partial, own.join(REVIEW)).map_err(|error| error.to_string())?;
+    prune(folder);
+    Ok(())
 }
 
 #[tauri::command]
@@ -184,17 +199,23 @@ mod tests {
     #[test]
     fn only_the_last_are_kept_and_those_with_a_review() {
         let folder = a_folder("pruned");
-        for id in 1..=25 {
+        let review = serde_json::json!({ "v": 1 });
+        for id in 1..=21 {
             std::fs::create_dir_all(folder.join(id.to_string())).unwrap();
-            if id != 24 {
-                save(&folder, &id.to_string(), &serde_json::json!({ "v": 1 })).unwrap();
+            if id != 20 {
+                save(&folder, &id.to_string(), &review).unwrap();
             }
         }
+        // One begun takes no other's place yet: it may come to nothing.
         let new = Take::open(&folder, None).unwrap();
         let ids = all(&folder);
-        assert_eq!(ids.len(), MOST);
+        assert_eq!(ids.len(), MOST + 1);
         assert_eq!(ids[0], new.id);
-        assert!(ids.contains(&"25".to_string()) && !ids.contains(&"24".to_string()) && !ids.contains(&"1".to_string()));
+        assert!(ids.contains(&"1".to_string()) && !ids.contains(&"20".to_string()));
+        save(&folder, &new.id, &review).unwrap();
+        let ids = all(&folder);
+        assert_eq!(ids.len(), MOST);
+        assert!(ids.contains(&new.id) && !ids.contains(&"1".to_string()));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

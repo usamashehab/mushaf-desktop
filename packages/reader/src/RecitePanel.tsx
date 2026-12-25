@@ -23,12 +23,14 @@ interface SetupProps {
   /** The ayah to begin from: the one picked, or the first on the page. */
   from: AyahRef
   onStart: (range: AyahRange, isQuiet?: boolean) => void
+  /** Goes over a recital kept before, at its page. */
+  onOpenKept: (review: Review) => void
   /** Whether the app can hear a recital here; without, the reciter practises alone. */
   canHear: boolean
 }
 
 /** What to recite and how, the speech model if it is not here yet, and start. */
-function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
+function ReciteSetup({ recite, from, onStart, onOpenKept, canHear }: SetupProps) {
   const { data, t, n, settings, update } = useReader()
   const { model, error, checkModel } = recite
   const { surah, ayah } = from
@@ -92,17 +94,18 @@ function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
         </button>
         <p className="settings-hint">{t.quietNote}</p>
       </div>
-      {recite.kept ? <KeptList recite={recite} /> : null}
+      {recite.kept ? <KeptList recite={recite} onOpen={onOpenKept} /> : null}
     </div>
   )
 }
 
 /** The recitals kept, the last first: to go over again, or delete. */
-function KeptList({ recite: { kept, reopen } }: { recite: ReciteSession }) {
+function KeptList({ recite: { kept }, onOpen }: { recite: ReciteSession; onOpen: (review: Review) => void }) {
   const { t, n, surahName, settings } = useReader()
   const [recitals, setRecitals] = useState<{ id: string; review: Review }[]>([])
   // Deleting asks once more, in its own place.
   const [asked, setAsked] = useState<string>()
+  const [hasFailed, setHasFailed] = useState(false)
   useEffect(() => {
     let isHere = true
     kept?.list().then(
@@ -118,9 +121,16 @@ function KeptList({ recite: { kept, reopen } }: { recite: ReciteSession }) {
     return null
   }
   const when = new Intl.DateTimeFormat(settings.language === 'ar' ? 'ar-EG' : 'en', { dateStyle: 'medium', timeStyle: 'short' })
-  const remove = (id: string) => {
-    setRecitals(current => current.filter(one => one.id !== id))
-    kept?.remove(id).catch(() => {})
+  // Gone from the list once it is gone from the device, not before.
+  const remove = async (id: string) => {
+    setHasFailed(false)
+    try {
+      await kept?.remove(id)
+      setRecitals(current => current.filter(one => one.id !== id))
+    } catch {
+      setAsked(undefined)
+      setHasFailed(true)
+    }
   }
 
   return (
@@ -132,7 +142,7 @@ function KeptList({ recite: { kept, reopen } }: { recite: ReciteSession }) {
 
         return (
           <div key={id} className="kept-recital">
-            <button type="button" className="kept-open" onClick={() => reopen(review)}>
+            <button type="button" className="kept-open" onClick={() => onOpen(review)}>
               <strong>{t.reciteReached(surahName(range.surah), n(range.from), n(reached?.ayah ?? range.from))}</strong>
               <span>
                 {when.format(new Date(Number(id)))}
@@ -141,7 +151,7 @@ function KeptList({ recite: { kept, reopen } }: { recite: ReciteSession }) {
               </span>
             </button>
             {asked === id ? (
-              <button type="button" className="button is-small is-sure" autoFocus onBlur={() => setAsked(undefined)} onClick={() => remove(id)}>
+              <button type="button" className="button is-small is-sure" autoFocus onBlur={() => setAsked(undefined)} onClick={() => void remove(id)}>
                 {t.deleteSurely}
               </button>
             ) : (
@@ -152,6 +162,7 @@ function KeptList({ recite: { kept, reopen } }: { recite: ReciteSession }) {
           </div>
         )
       })}
+      {hasFailed ? <p className="recite-error" role="alert">{t.deleteFailed}</p> : null}
     </section>
   )
 }
@@ -164,7 +175,7 @@ interface ReviewProps {
   review: Review
   /** Shows an ayah on its page. */
   onShow: (ayah: AyahRef) => void
-  /** Hears one ayah, or stops hearing it; nothing where there is no library. */
+  /** Hears one ayah from a reciter; nothing where there is no library. */
   onListen: ((ayah: AyahRef) => void) | undefined
   listeningTo: AyahRef | undefined
   /** Stops the reciter. */
@@ -220,9 +231,10 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onQuiet, 
     return (
       <>
         {takes.has(ayah.ayah) ? (
-          <button type="button" className="button is-small" onClick={() => (isMine ? takes.stop() : play())} aria-pressed={isMine}>
+          <button type="button" className="button is-small" onClick={() => (isMine ? takes.stop() : play())} aria-pressed={isMine} aria-label={isMine ? t.stopMyVoice : t.myVoice}>
             {isMine ? <Square size={14} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
-            {isMine ? t.stopMyVoice : t.myVoice}
+            {/* The same words as it plays: longer ones would move the buttons beside it. */}
+            {t.myVoice}
           </button>
         ) : null}
         {onListen ? (
@@ -231,7 +243,11 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onQuiet, 
             className="button is-small"
             onClick={() => {
               takes.stop()
-              onListen(ayah)
+              if (isListening) {
+                onQuiet()
+              } else {
+                onListen(ayah)
+              }
             }}
             aria-pressed={isListening}
           >
@@ -255,6 +271,7 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onQuiet, 
         <div className="review-head">
           <strong>{reached ? t.reciteReached(surah, n(range.from), n(reached.ayah)) : extras.length > 0 ? t.reciteElsewhere : t.recitedNothing}</strong>
           {recite.error ? <p className="recite-error">{errorText(t, recite.error)}</p> : null}
+          {recite.isNotKept ? <p className="recite-error" role="alert">{t.notKept}</p> : null}
           {reached ? (
             <div className="recite-counts">
               {tiles.map(([className, label, count], i) => (i === 0 || count > 0 ? <span key={label} className={className}>{label}</span> : null))}
@@ -281,7 +298,7 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onQuiet, 
               ) : (
                 <ul>{(left ?? issue.words).map(word)}</ul>
               )}
-              <div className="issue-actions">
+              <div className="issue-actions" role="group" aria-label={t.ayahOf(surah, n(issue.ayah))}>
                 {sounds(issue)}
                 <button type="button" className="button is-small" onClick={() => onRetry(issue)}>
                   <RotateCcw size={14} aria-hidden="true" />
@@ -300,7 +317,9 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onQuiet, 
                 <button type="button" className="issue-place" onClick={() => onShow({ surah: range.surah, ayah })}>
                   {t.ayahOf(surah, n(ayah))}
                 </button>
-                <div className="issue-actions">{sounds({ surah: range.surah, ayah })}</div>
+                <div className="issue-actions" role="group" aria-label={t.ayahOf(surah, n(ayah))}>
+                  {sounds({ surah: range.surah, ayah })}
+                </div>
               </div>
             ))}
           </section>
@@ -347,7 +366,7 @@ export function ReviewStrip({ review, onOpen, onDone }: { review: Review; onOpen
 type RecitePanelProps = Omit<ReviewProps, 'review' | 'onAgain'> & SetupProps & { canPractise: boolean }
 
 /** Reciting from memory, before and after: what to recite, then how it went. */
-export function RecitePanel({ canPractise, canHear, from, onStart, ...rest }: RecitePanelProps) {
+export function RecitePanel({ canPractise, canHear, from, onStart, onOpenKept, ...rest }: RecitePanelProps) {
   const { t } = useReader()
   const { recite } = rest
   if (!canPractise) {
@@ -363,6 +382,6 @@ export function RecitePanel({ canPractise, canHear, from, onStart, ...rest }: Re
   return review && recite.phase === 'done' ? (
     <ReciteReview {...rest} review={review} onAgain={() => onStart(review.range)} />
   ) : (
-    <ReciteSetup recite={recite} from={from} onStart={onStart} canHear={canHear} />
+    <ReciteSetup recite={recite} from={from} onStart={onStart} onOpenKept={onOpenKept} canHear={canHear} />
   )
 }

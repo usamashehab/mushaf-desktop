@@ -570,14 +570,14 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Optio
         }
         #[cfg(mobile)]
         crate::phone::open_audio(&handle)?;
-        // One that can't be kept is still heard.
+        let (sound_tx, sound_rx) = mpsc::channel();
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let rate = open_mic(sound_tx, stop_rx)?;
+        // Once the mic is open: before, there may be nothing to keep. One that can't be kept is still heard.
         let take = keep.then(|| takes::folder(&handle).and_then(|folder| Take::open(&folder, into.as_deref()))).and_then(|take| {
             take.inspect_err(|error| eprintln!("recite: not kept: {error}")).ok()
         });
         let kept_in = take.as_ref().map(|take| take.id.clone());
-        let (sound_tx, sound_rx) = mpsc::channel();
-        let (stop_tx, stop_rx) = mpsc::channel();
-        let rate = open_mic(sound_tx, stop_rx)?;
         let id = recite.sessions.fetch_add(1, Ordering::SeqCst) + 1;
         *recite.session.lock().map_err(|error| error.to_string())? = Some((id, stop_tx));
         // Left before there was a session to stop: `recite_leave` marked it, and found none.

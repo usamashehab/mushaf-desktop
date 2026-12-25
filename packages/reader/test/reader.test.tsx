@@ -1287,17 +1287,17 @@ describe('reciting from memory', () => {
   })
 
   describe('kept on the device', () => {
-    const reciteKept = async () => {
+    const reciteKept = async (settings: Partial<Settings> = {}) => {
       const kept = {
         list: vi.fn(async (): Promise<{ id: string; review: unknown }[]> => []),
         save: vi.fn(async (_id: string, _review: unknown) => {}),
-        remove: vi.fn(async () => {}),
+        remove: vi.fn(async (_id: string) => {}),
         sound: vi.fn(async (_id: string, { from, to }: Span) => new Int16Array(Math.round((to - from) * 16_000)).fill(900).buffer as ArrayBuffer),
       }
       const fake = fakeRecite()
       fake.bridge.start.mockImplementation(async (keep, into) => (keep ? (into ?? '1766650000000') : null))
       const where = { ...platform(), library: { tafsir: vi.fn(), recitation: vi.fn(async () => { throw new Error('offline') }) } as unknown as Library, recite: { ...fake.bridge, kept } }
-      const { unmount } = render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single' }} />)
+      const { unmount } = render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single', ...settings }} />)
       await reciteFrom('67:1')
       fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '2' } })
       await begin()
@@ -1340,20 +1340,58 @@ describe('reciting from memory', () => {
       const saved = JSON.parse(JSON.stringify(kept.save.mock.lastCall?.[1])) as unknown
       unmount()
       kept.list.mockResolvedValue([{ id: '1766650000000', review: saved }, { id: '1', review: { v: 9 } }])
-      render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single' }} />)
+      render(<Reader data={data} platform={where} settings={{ page: 1, spread: 'single' }} />)
       fireEvent.click(screen.getByRole('button', { name: 'التسميع' }))
       const list = await screen.findByRole('region', { name: 'تسميعات محفوظة' })
       expect(within(list).getAllByRole('button')).toHaveLength(2)
       fireEvent.click(within(list).getByRole('button', { name: /الملك: من ١ إلى ٢/ }))
       expect(review()).toHaveTextContent('أحسنت')
       expect(screen.getAllByRole('button', { name: 'تلاوتي' })).toHaveLength(2)
+      // Opened at its own page.
+      expect(wordsOf('67:1')[0]).toHaveClass('is-recite-ok')
 
       fireEvent.click(screen.getByRole('button', { name: 'مقطع آخر' }))
       fireEvent.click(await screen.findByRole('button', { name: 'احذف هذا التسميع' }))
       expect(kept.remove).not.toHaveBeenCalled()
+      // Not deleted, it stays on the list, and that is said.
+      kept.remove.mockRejectedValueOnce(new Error('busy'))
       fireEvent.click(screen.getByRole('button', { name: 'احذفه نهائيًا' }))
-      expect(kept.remove).toHaveBeenCalledWith('1766650000000')
-      expect(screen.queryByRole('region', { name: 'تسميعات محفوظة' })).not.toBeInTheDocument()
+      expect(await screen.findByRole('alert')).toHaveTextContent('تعذّر حذف التسميع')
+      fireEvent.click(screen.getByRole('button', { name: 'احذف هذا التسميع' }))
+      fireEvent.click(screen.getByRole('button', { name: 'احذفه نهائيًا' }))
+      expect(kept.remove).toHaveBeenLastCalledWith('1766650000000')
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'تسميعات محفوظة' })).not.toBeInTheDocument())
+    })
+
+    test('a recording that comes to nothing is let go of: finished with no word said, or given up', async () => {
+      const { kept, hear } = await reciteKept()
+      hear('قل هو الله أحد', { from: 1, to: 4 })
+      fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
+      await waitFor(() => expect(kept.remove).toHaveBeenCalledWith('1766650000000'))
+      expect(kept.save).not.toHaveBeenCalled()
+    })
+
+    test('turned off, no voice is kept, of an ayah recited again neither', async () => {
+      const { bridge, hear, kept, where, unmount } = await reciteKept()
+      hear('تبارك الذي بيده الملك وخلق على كل شيء قدير', { from: 1, to: 5 })
+      hear('وهو على كل شيء قدير', { from: 6, to: 9 })
+      hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 10, to: 20 })
+      await waitFor(() => expect(kept.save).toHaveBeenCalled())
+      kept.list.mockResolvedValue([{ id: '1766650000000', review: JSON.parse(JSON.stringify(kept.save.mock.lastCall?.[1])) as unknown }])
+      unmount()
+      render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single', reciteKeep: false }} />)
+      fireEvent.click(screen.getByRole('button', { name: 'التسميع' }))
+      fireEvent.click(await screen.findByRole('button', { name: /الملك: من ١ إلى ٢/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'أعد تسميع الآية' }))
+      await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(2))
+      expect(bridge.start).toHaveBeenLastCalledWith(false, undefined)
+    })
+
+    test('gone on past the last ayah chosen, in the same breath, is no mistake', async () => {
+      const { hear } = await reciteKept()
+      hear('تبارك الذي بيده الملك وهو على كل شيء قدير', { from: 1, to: 7 })
+      hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور الذي خلق سبع سماوات', { from: 8, to: 20 })
+      await waitFor(() => expect(review()).toHaveTextContent('أحسنت'))
     })
   })
 

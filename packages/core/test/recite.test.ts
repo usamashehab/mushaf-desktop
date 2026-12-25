@@ -497,6 +497,59 @@ describe('a recital waits at the first word missed', () => {
     expect(recitalOf(going, text).grades.filter(grade => grade !== undefined)).toHaveLength(5)
   })
 
+  // From one ayah to another; what was heard, stretch by stretch, `shown` in sight from the second on.
+  const recited = (from: [number, number], to: [number, number], stretches: string[], shown: number[] = []) => {
+    const text = tokens(from, to)
+    const isFree = (i: number) => shown.includes(i)
+    const following = stretches.reduce((following, one, i) => followStretch(following, one, text, i > 0 ? isFree : undefined), NOT_FOLLOWING)
+
+    return { ...recitalOf(following, text, isFree), whole: text.length }
+  }
+
+  test('a word shown is passed over, though the next is the one before it, or begins the basmala', () => {
+    const same = recited([55, 60], [55, 60], ['هل جزاء الإحسان الإحسان', 'الإحسان'], [3])
+    expect(same).toMatchObject({ reached: same.whole, heldAt: undefined })
+    const basmala = recited([27, 30], [27, 30], ['إنه من سليمان بسم الله الرحمن الرحيم', 'بسم الله الرحمن الرحيم'], [3])
+    expect(basmala).toMatchObject({ reached: basmala.whole, heldAt: undefined })
+    expect(basmala.grades[3]).toBe('missed')
+  })
+
+  test('an ayah shown, short or long, is passed over to the next', () => {
+    const upTo = (surah: number, ayah: number) => tokens([surah, ayah], [surah, ayah]).map((_, i) => i)
+    const short = recited([107, 3], [107, 4], ['', 'فويل للمصلين'], upTo(107, 3))
+    expect(short).toMatchObject({ reached: short.whole, heldAt: undefined })
+    const next = tokens([2, 283], [2, 283]).slice(0, 9)
+    const long = recited([2, 282], [2, 283], ['', next.join(' ')], upTo(2, 282))
+    expect(long.reached).toBe(upTo(2, 282).length + next.length)
+    expect(long.grades.slice(upTo(2, 282).length, long.reached).every(grade => grade === 'ok')).toBe(true)
+  })
+
+  test('past the end of what is recited, there is nothing to wait at', () => {
+    expect(recited([112, 1], [112, 1], ['قل هو الله أحد الله الصمد'])).toMatchObject({ reached: 4, heldAt: undefined })
+  })
+
+  test('another ayah said while waited at shows too, once', () => {
+    const { extras, heldAt } = recited([112, 1], [112, 1], ['قل الله أحد', 'والعصر', 'والعصر'])
+    expect(heldAt).toBe(1)
+    expect(extras.map(run => run.words.join(' '))).toEqual(['والعصر'])
+    const went = recited([112, 1], [112, 1], ['قل الله أحد', 'والعصر', 'هو الله أحد'])
+    expect(went).toMatchObject({ reached: 4, heldAt: undefined })
+    expect(went.extras).toHaveLength(1)
+  })
+
+  test('a long recital after a stop is followed as fast as one without', () => {
+    const text = tokens([2, 1], [2, 200])
+    let following = followStretch(NOT_FOLLOWING, [...text.slice(0, 4), ...text.slice(5, 12)].join(' '), text)
+    expect(following.isHeld).toBe(true)
+    for (let i = 4; i < 1600; i += 12) {
+      following = followStretch(following, text.slice(i, i + 12).join(' ').replace('بالغيب', 'وبالغيب؟'), text)
+    }
+    const started = performance.now()
+    expect(recitalOf(following, text).reached).toBe(1600)
+    // It took a second and more.
+    expect(performance.now() - started).toBeLessThan(200)
+  })
+
   test('said, from the word itself or from before it, the recital goes on; the mistake stays one', () => {
     const missed = [...text.slice(0, at(2) + 3), ...text.slice(at(2) + 6, at(3))]
     const held = at(2) + 3
