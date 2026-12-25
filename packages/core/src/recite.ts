@@ -1026,7 +1026,9 @@ export function withStart(settled: string[], heard: string[], text: TextHeard): 
       }
       if (k > longest) {
         longest = k
-        from = p - skip
+        // Begun at a word settled before that, it left out the words between, not its start.
+        const begun = skip > 0 ? settled.slice(0, p).findLastIndex(word => sameHeard(heard[0] as string, word)) : -1
+        from = begun >= 0 ? begun : p - skip
       }
     }
   }
@@ -1537,8 +1539,11 @@ function isStray(words: string[], following: Following, expected: string[], isFr
  */
 export function followStretch(following: Following, text: string, expected: string[], isFree: IsFree = NONE_FREE, after: string[] = []): Following {
   const careful = wordsOf(text, expected)
-  const heard = beyond(careful, following.hearing.last)
-  const all = withStart(following.hearing.settled, heard, textOf(following, expected, isFree, after))
+  const against = textOf(following, expected, isFree, after)
+  // The isti'adha and basmala alone: the recital heard after them on the way was not heard
+  // again, or is in the next stretch.
+  const isOpening = careful.length > 0 && withoutFormulas(careful, expected.slice(against.from)).length === 0
+  const all = isOpening ? careful : withStart(following.hearing.settled, beyond(careful, following.hearing.last), against)
   const found = added(following, all, text.startsWith(CUT))
   const stretch = isStray(found, following, expected, isFree, after) ? [] : found
   const next = { ...following, heard: stretch.length > 0 ? [...following.heard, stretch] : following.heard, hearing: NO_HEARING, isCut: false, last: all }

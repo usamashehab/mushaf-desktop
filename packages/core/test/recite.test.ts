@@ -150,6 +150,12 @@ describe('grading a recital', () => {
     expect(notInText(other)).toHaveLength(1)
     const formula = following(ikhlas, ['قل هو الله أحد الله'], ['بسم الله الرحمن الرحيم'])
     expect(formula.grades.every(grade => grade === undefined)).toBe(true)
+    const opening = following(ikhlas, ['بسم الله الرحمن الرحيم قل هو الله أحد الله'], ['بسم الله الرحمن الرحيم'])
+    expect(opening.grades.every(grade => grade === undefined)).toBe(true)
+    // Left out by the careful hearing alone, a word is not clear; no other is said in its place.
+    const dropped = following(ikhlas, ['قل هو الله أحد', 'قل هو الله أحد'], ['قل الله أحد'])
+    expect(dropped).toMatchObject({ grades: ['ok', 'unclear', 'ok', 'ok'], extra: 0 })
+    expect(dropped.heardAs[1]).toBeUndefined()
   })
 
 
