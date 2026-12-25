@@ -502,6 +502,95 @@ describe('a recital waits at the first word missed', () => {
     expect(recitalOf(preview, own).reached).toBe(2)
   })
 
+  test('one omission between merged and shortened words keeps its own grade', () => {
+    const own = reciteTokens('قالوا إنهم في البلاد من بعدهم وهم لا يعلمون')
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'قالوا إنهم فالبلاد؟ بعدم؟ وهم لا يعلمون', own), own)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.grades.slice(2)).toEqual(['unclear', 'unclear', 'missed', 'unclear', 'ok', 'ok', 'ok'])
+  })
+
+  test('a duplicate or a short stray beside a shifted boundary does not stop the next words', () => {
+    const own = reciteTokens('من تفاوت فارجع البصر هل ترى من فطور')
+    for (const run of ['ملتها؟ ملتها؟', 'في؟ ملتها؟']) {
+      const r = recitalOf(followStretch(NOT_FOLLOWING, `من تفاوت فارجع البصر ${run} من فطور`, own), own)
+      expect(r.heldAt).toBeUndefined()
+      expect(r.grades.slice(4)).toEqual(['unclear', 'unclear', 'ok', 'ok'])
+    }
+  })
+
+  test('a regrouping or a single doubtful match cannot bridge a gap', () => {
+    for (const [text, said] of [
+      ['من دون الله ما لا يملك لهم رزقا من السماوات', 'من دون الله يمل؟ لهم رزقا من السماوات'],
+      ['إذ يختصمون أن يوحى إلي إلا أنما أنا نذير مبين', 'إذ يختصمون أن إلي؟ أنما أنا نذير مبين'],
+      ['بني إسرائيل ولو نزلناه على بعض الأعجمين فقرأه عليهم ما كانوا به مؤمنين', 'بني إسرائيل ولو علي ما كانوا به مؤمنين'],
+      ['ألا إن لله من في السماوات ومن في الأرض وما يتبع', 'ألا إن لله من؟ في الأرض وما يتبع'],
+    ] as const) {
+      const own = reciteTokens(text)
+      const r = recitalOf(followStretch(NOT_FOLLOWING, said, own), own)
+      expect(r.heldAt).toBe(3)
+      expect(r.grades[3]).toBe('missed')
+      expect(r.grades.slice(4).every(g => !g)).toBe(true)
+    }
+  })
+
+  test('letters locate the gap before a shared word followed by a repeated ending', () => {
+    const own = reciteTokens('سبيل الطاغوت فقاتلوا أولياء الشيطان إن كيد الشيطان كان ضعيفا ألم تر')
+    const said = 'سبيل الطاغوت فقاتلوا ولياء؟ قطاليط؟ إن كان ضعيفا ألم تر'
+    const r = recitalOf(followStretch(NOT_FOLLOWING, said, own), own)
+    expect(r.heldAt).toBe(4)
+    expect(r.grades[4]).toBe('missed')
+    expect(r.grades.slice(5).every(g => !g)).toBe(true)
+  })
+
+  test('a repeated opening followed by the whole ayah is a restart', () => {
+    const own = tokens([64, 13], [64, 13])
+    const first = followStretch(NOT_FOLLOWING, 'الله لا إله إلا', own)
+    const r = recitalOf(followStretch(first, own.join(' '), own), own)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.reached).toBe(own.length)
+  })
+
+  test('a shifted word boundary with changed letters is unclear on both sides', () => {
+    const own = reciteTokens('من تفاوت فارجع البصر هل ترى من فطور')
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'من تفاوت فارجع البصر ملتها؟ من فطور', own), own)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.grades.slice(4)).toEqual(['unclear', 'unclear', 'ok', 'ok'])
+  })
+
+  test('a similar ending stays open for the next careful hearing', () => {
+    const own = tokens([78, 4], [78, 6])
+    const first = followStretch(NOT_FOLLOWING, 'كلا؟ تعلمون أمك لسيعلمون؟', own)
+    expect(first.stops).toBe(0)
+    const r = recitalOf(followStretch(first, 'ألم نجعل الأرض مهادا', own), own)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.grades.slice(-4)).toEqual(['ok', 'ok', 'ok', 'ok'])
+    expect(r.grades.slice(1, 5)).not.toContain('ok')
+  })
+
+  test('the start of a garbled run needs no preceding match', () => {
+    const own = reciteTokens('أبوابا وسيرت الجبال فكانت سرابا إن جهنم')
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'ترابا وزيرا؟ الجبال فكانت رابا؟ إن جهنم', own), own)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.grades.slice(0, 3)).toEqual(['unclear', 'unclear', 'ok'])
+    expect(r.grades.slice(-2)).toEqual(['ok', 'ok'])
+  })
+
+  test('a nearer ayah with the same opening is another text', () => {
+    const own = tokens([70, 23], [70, 23])
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'الذين هم عن صلاتهم ساهون', own), own)
+    expect(r.heldAt).toBe(2)
+    expect(r.extra).toBeGreaterThan(0)
+    expect(r.grades.slice(3).every(g => !g)).toBe(true)
+  })
+
+  test('the longer matching ending identifies the gap before a repeated phrase', () => {
+    const own = reciteTokens('وبينه عداوة كأنه ولي حميم وما يلقاها إلا الذين صبروا وما يلقاها إلا')
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'وبينه عداوة كأنه ولذين صبروا وما يلقاها إلا', own), own)
+    expect(r.heldAt).toBe(3)
+    expect(r.grades[3]).toBe('missed')
+    expect(r.grades.slice(4).every(g => !g)).toBe(true)
+  })
+
   test('a repeated opening by itself cannot bridge a gap in a preview', () => {
     const own = tokens([78, 9], [78, 11])
     for (const line of ['وجعلنا نومكم لباسا وجعلنا', 'وجعلنا نومكم لباسا وجعلنا نومكم لباسا؟ وجعلنا النهار معا']) {
@@ -839,6 +928,21 @@ describe('a recital waits at the first word missed', () => {
     const went = followStretch(quick, [...text.slice(0, 5), ...text.slice(6, 14)].join(' '), text)
     expect(seen(went)).toEqual({ heldAt: undefined, shown: 14 })
     expect(recitalOf(went, text).grades[5]).toBe('unclear')
+  })
+
+  test('going back over words already gone past does not undo them, though they were garbled the first time', () => {
+    const mulk = tokens([67, 1], [67, 3])
+    const garbled = 'تبارك الذي بيده الملك وهو على كل شيء قدير الذي خلق المت ولحيا لبلوكم ايكم احسن عملا'
+    const first = followStretch(NOT_FOLLOWING, garbled, mulk)
+    const reached = recitalOf(first, mulk).reached
+    expect(first.isHeld).toBe(false)
+    // The ayah again, clearer, and on.
+    const again = followStretch(first, 'الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', mulk)
+    expect(recitalOf(again, mulk)).toMatchObject({ heldAt: undefined })
+    expect(recitalOf(again, mulk).reached).toBeGreaterThan(reached)
+    // Gone back, then an ayah left out: that is still stopped at.
+    const skipped = followStretch(first, 'الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا ما ترى في خلق الرحمن من تفاوت', mulk)
+    expect(recitalOf(skipped, mulk).heldAt).toBe(reached)
   })
 
   test('where each word was said in a stretch, for its ayah to be heard again', () => {
