@@ -290,12 +290,13 @@
 
 .review-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .review-actions .button {
   min-height: 44px;
+  white-space: normal;
   padding-inline: 8px;
 }
 

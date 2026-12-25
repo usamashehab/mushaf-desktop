@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Trash2 } from 'lucide-react'
 
 import { useReader } from './context.tsx'
+import { bringUp } from './controls.tsx'
 import type { KeptRecitals as KeptBridge } from './platform.ts'
-import { mistakesOf, type Review } from './Recite.tsx'
+import { correctedOf, mistakesOf, type Review } from './Recite.tsx'
 import { fromKept } from './takes.ts'
 
 interface KeptRecital {
@@ -43,12 +44,25 @@ export function useKeptRecitals(kept: KeptBridge | undefined, isSeen: boolean) {
 
 export type KeptSession = ReturnType<typeof useKeptRecitals>
 
+interface KeptProps {
+  kept: KeptSession
+  onOpen: (review: Review) => void
+  /** The one last opened from here, to come back to. */
+  lastOpened: string | undefined
+}
+
 /** The recitals kept: each to go over again, or delete. */
-export function KeptRecitals({ kept: { recitals, remove }, onOpen }: { kept: KeptSession; onOpen: (review: Review) => void }) {
+export function KeptRecitals({ kept: { recitals, remove }, onOpen, lastOpened }: KeptProps) {
   const { t, n, surahName, settings } = useReader()
   // Deleting asks once more, in its own place.
   const [asked, setAsked] = useState<string>()
   const [hasFailed, setHasFailed] = useState(false)
+  const last = useRef<HTMLButtonElement>(null)
+  const isHere = recitals !== undefined
+  useEffect(() => {
+    bringUp(last.current)
+    last.current?.focus({ preventScroll: true })
+  }, [isHere])
   if (!recitals) {
     return <div className="panel-list" />
   }
@@ -82,15 +96,17 @@ export function KeptRecitals({ kept: { recitals, remove }, onOpen }: { kept: Kep
     <div className="panel-list panel-form is-rows">
       {recitals.map(({ id, review }) => {
         const mistakes = mistakesOf(review)
+        const corrected = correctedOf(review)
 
         return (
           <div key={id} className="kept-recital">
-            <button type="button" className="kept-open" onClick={() => onOpen(review)}>
+            <button ref={id === lastOpened ? last : undefined} type="button" className="kept-open" onClick={() => onOpen(review)}>
               <strong>{t.reciteReached(surahName(review.range.surah), n(review.range.from), n(review.reached?.ayah ?? review.range.from))}</strong>
               <span>
                 {when(id)}
                 {t.between}
                 {mistakes > 0 ? t.reciteMistakes(mistakes, n(mistakes)) : t.reciteNoMistakes}
+                {corrected > 0 ? `${t.between}${t.reciteCorrected(corrected, n(corrected))}` : null}
               </span>
             </button>
             {asked === id ? (

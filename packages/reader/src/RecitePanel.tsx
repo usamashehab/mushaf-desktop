@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { pageOfAyah, rangeOnPage, type AyahRange, type AyahRef } from '@mushaf/core'
 import { ChevronDown, Download, Mic, MicOff } from 'lucide-react'
 
 import { useReader } from './context.tsx'
-import { Toggle } from './controls.tsx'
+import { bringUp, Toggle } from './controls.tsx'
 import { KeptRecitals, type KeptSession } from './KeptRecitals.tsx'
 import { RangePicker } from './RangePicker.tsx'
 import { reciteErrorText, type ReciteSession, type Review } from './Recite.tsx'
@@ -19,15 +19,26 @@ export type ReciteTab = 'new' | 'kept'
 /** At the head of the panel: a recital to begin, or those kept. */
 export function ReciteTabs({ tab, onTab, count }: { tab: ReciteTab; onTab: (tab: ReciteTab) => void; count: number }) {
   const { t, n } = useReader()
+  const list = useRef<HTMLDivElement>(null)
+  // The arrows go from one to the other, and do not turn the page meanwhile.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    onTab(tab === 'new' ? 'kept' : 'new')
+    list.current?.querySelector<HTMLElement>('[aria-selected="false"]')?.focus()
+  }
   const labels: [ReciteTab, string][] = [
     ['new', t.reciteNew],
     ['kept', `${t.keptRecitals}${count > 0 ? ` (${n(count)})` : ''}`],
   ]
 
   return (
-    <div className="panel-tabs" role="tablist">
+    <div ref={list} className="panel-tabs" role="tablist" onKeyDown={onKeyDown}>
       {labels.map(([id, label]) => (
-        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
+        <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => onTab(id)}>
           {label}
         </button>
       ))}
@@ -35,23 +46,13 @@ export function ReciteTabs({ tab, onTab, count }: { tab: ReciteTab; onTab: (tab:
   )
 }
 
-interface SetupProps {
-  recite: ReciteSession
-  /** The ayah to begin from: the one picked, or the first on the page. */
-  from: AyahRef
-  onStart: (range: AyahRange, isQuiet?: boolean) => void
-  /** Whether the app can hear a recital here; without, the reciter practises alone. */
-  canHear: boolean
-}
-
-/** What to recite, its options folded away, the speech model if it is not here yet, and start. */
-function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
-  const { data, t, n, settings, update } = useReader()
-  const { model, error, checkModel } = recite
+/** What a recital is set up as, while its panel is open: another tab looked at does not lose it. */
+function useSetup(recite: ReciteSession, from: AyahRef) {
+  const { data } = useReader()
   const { surah, ayah } = from
   const rangeFrom = (at: AyahRef) => rangeOnPage(data.layout, pageOfAyah(data.meta, at) ?? 1, at)
   // After a recital that would not begin, the range it was for; else from the ayah asked for.
-  const [range, setRange] = useState(() => (error && recite.range) || rangeFrom(from))
+  const [range, setRange] = useState(() => (recite.error && recite.range) || rangeFrom(from))
   // Another ayah picked while this is open is where to begin now.
   const begunFrom = useRef(`${surah}:${ayah}`)
   useEffect(() => {
@@ -60,8 +61,27 @@ function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
       setRange(rangeFrom({ surah, ayah }))
     }
   }, [surah, ayah])
-  useEffect(() => void (canHear && checkModel()), [canHear, checkModel])
   const [isOptionsOpen, setIsOptionsOpen] = useState(false)
+
+  return { range, setRange, isOptionsOpen, setIsOptionsOpen }
+}
+
+type Setup = ReturnType<typeof useSetup>
+
+interface SetupProps {
+  recite: ReciteSession
+  setup: Setup
+  onStart: (range: AyahRange, isQuiet?: boolean) => void
+  /** Whether the app can hear a recital here; without, the reciter practises alone. */
+  canHear: boolean
+}
+
+/** What to recite, its options folded away, the speech model if it is not here yet, and start. */
+function ReciteSetup({ recite, setup, onStart, canHear }: SetupProps) {
+  const { t, n, settings, update } = useReader()
+  const { model, error, checkModel } = recite
+  const { range, setRange, isOptionsOpen, setIsOptionsOpen } = setup
+  useEffect(() => void (canHear && checkModel()), [canHear, checkModel])
   const canKeep = canHear && recite.kept !== undefined
   const isMissing = canHear && model !== undefined && !model.isReady
   const isDownloading = model?.progress !== undefined
@@ -72,7 +92,11 @@ function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
       <div className="panel-list panel-form">
         <RangePicker range={range} onChange={setRange} />
         <div className="recite-options">
-          <button type="button" className="disclosure-row" aria-expanded={isOptionsOpen} onClick={() => setIsOptionsOpen(!isOptionsOpen)}>
+          <button type="button" className="disclosure-row" aria-expanded={isOptionsOpen} onClick={event => {
+              setIsOptionsOpen(!isOptionsOpen)
+              bringUp(event.currentTarget)
+            }}
+          >
             <span>{t.reciteOptions}</span>
             {canKeep ? <span className="disclosure-note">{settings.reciteKeep ? t.keepingOn : t.keepingOff}</span> : null}
             <ChevronDown className="disclosure" size={18} aria-hidden="true" />
@@ -130,8 +154,10 @@ function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
 }
 
 type RecitePanelProps = Omit<ReviewProps, 'review' | 'onAgain'> &
-  SetupProps & {
+  Omit<SetupProps, 'setup'> & {
     canPractise: boolean
+    /** The ayah to begin from: the one picked, or the first on the page. */
+    from: AyahRef
     tab: ReciteTab
     kept: KeptSession
     /** Goes over a recital kept before, at its page. */
@@ -142,6 +168,9 @@ type RecitePanelProps = Omit<ReviewProps, 'review' | 'onAgain'> &
 export function RecitePanel({ canPractise, canHear, from, onStart, tab, kept, onOpenKept, ...rest }: RecitePanelProps) {
   const { t } = useReader()
   const { recite } = rest
+  const setup = useSetup(recite, from)
+  // The one last opened of those kept, to come back to.
+  const [lastOpened, setLastOpened] = useState<string>()
   if (!canPractise) {
     return (
       <div className="panel-list panel-empty">
@@ -155,5 +184,16 @@ export function RecitePanel({ canPractise, canHear, from, onStart, tab, kept, on
     return <ReciteReview key={review.recording} {...rest} review={review} onAgain={() => onStart(review.range)} />
   }
 
-  return tab === 'kept' && recite.kept ? <KeptRecitals kept={kept} onOpen={onOpenKept} /> : <ReciteSetup recite={recite} from={from} onStart={onStart} canHear={canHear} />
+  return tab === 'kept' && recite.kept ? (
+    <KeptRecitals
+      kept={kept}
+      lastOpened={lastOpened}
+      onOpen={review => {
+        setLastOpened(review.recording)
+        onOpenKept(review)
+      }}
+    />
+  ) : (
+    <ReciteSetup recite={recite} setup={setup} onStart={onStart} canHear={canHear} />
+  )
 }

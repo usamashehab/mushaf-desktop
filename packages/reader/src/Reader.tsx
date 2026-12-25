@@ -510,6 +510,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   const [reciteTab, setReciteTab] = useState<ReciteTab>('new')
   const kept = useKeptRecitals(platform.recite?.kept, panel === 'recite' && recite.phase === 'off')
   const isReviewing = recite.review !== undefined && recite.phase === 'done'
+  const isOpenedFromKept = panel === 'recite' && isReviewing && reciteTab === 'kept'
   const setUpReciting = (from?: AyahRef) => {
     if (recite.isBusy) {
       return
@@ -523,7 +524,13 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   }
   const [reviewed, setReviewed] = useState<AyahRef>()
   const isRoomy = useMedia('(min-width: 1200px)')
+  const isRecitingNow = useRef(recite.isBusy)
+  isRecitingNow.current = recite.isBusy
   const showKept = () => {
+    // Asked for from a message still there as another recital goes on: that one is not given up for it.
+    if (isRecitingNow.current) {
+      return
+    }
     recitation.stop()
     recite.close()
     setReciteTab('kept')
@@ -546,6 +553,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     setPanel(undefined)
     setReviewed(undefined)
     setReciteTab('new')
+    setToasts([])
     recite.start(range, isQuiet)
   }
   const toggleReciting = () => {
@@ -724,6 +732,8 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
       unpick()
     } else if (panel === 'reciters' && isFromOptions) {
       setPanel('listen')
+    } else if (isOpenedFromKept) {
+      showKept()
     } else if (panel) {
       setPanel(undefined)
     } else if (isSearching) {
@@ -800,7 +810,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
               tab={panel}
               onTab={setPanel}
               onClose={() => setPanel(undefined)}
-              onBack={panel === 'reciters' && isFromOptions ? () => setPanel('listen') : panel === 'recite' && isReviewing && reciteTab === 'kept' ? showKept : undefined}
+              onBack={panel === 'reciters' && isFromOptions ? () => setPanel('listen') : isOpenedFromKept ? showKept : undefined}
               head={
                 panel !== 'recite' ? undefined : isReviewing ? (
                   t.reciteReview

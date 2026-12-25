@@ -32,8 +32,8 @@ const MIN_CONFIDENCE: f32 = 0.6;
 /// marked with `UNSURE` after it, and the page does not count it a mistake.
 const SURE: f32 = 0.8;
 const UNSURE: char = '؟';
-/// Before what was heard of a window cut from the last without a pause: it begins with the
-/// end of that one, heard again.
+/// Where a window was cut without a pause: after what was heard of it, and before what was
+/// heard of the next, which begins with the end of it, heard again.
 const CUT: char = '…';
 /// How often the mic's level is told: 16 kHz samples.
 const LEVEL_EVERY: usize = RATE as usize / 12;
@@ -419,7 +419,11 @@ impl Listening {
 
     fn stretch(&mut self, window: &Window, hear: &mut Hear) -> Result<Told, String> {
         let seconds = |samples: usize| samples as f64 / f64::from(RATE);
-        let text = Self::told(window.is_cut, self.hear_ended(&window.sound, hear)?);
+        let mut text = self.hear_ended(&window.sound, hear)?;
+        if window.is_short && !text.is_empty() {
+            text = format!("{text} {CUT}");
+        }
+        let text = Self::told(window.is_cut, text);
         Ok(Told::Stretch(Stretch { text, from: seconds(window.at), to: seconds(window.at + window.sound.len()) }))
     }
 
@@ -836,7 +840,7 @@ mod recital {
         windows.extend(segmenter.finish());
         // With WHOLE, the recording is one window, as the app cut it (from RECITE_DUMP).
         if std::env::var_os("WHOLE").is_some() {
-            windows = vec![Window { sound: samples.clone(), is_cut: false, at: 0 }];
+            windows = vec![Window { sound: samples.clone(), is_cut: false, is_short: false, at: 0 }];
         }
         for window in &windows {
             println!("sent: {}", hear(&model, &window.sound, Care::Careful).expect("heard"));

@@ -471,12 +471,19 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   // Kept beside its sound, and again as its ayahs are recited again.
   useEffect(() => {
     setIsNotKept(false)
+    setSavedAs(undefined)
+    let isLast = true
     if (review?.recording !== undefined) {
       const { recording } = review
       bridge?.kept?.save(recording, toKept(review)).then(
-        () => setSavedAs(recording),
-        () => setIsNotKept(true),
+        () => isLast && setSavedAs(recording),
+        () => isLast && setIsNotKept(true),
       )
+    }
+
+    // Changed since, it is kept again: how that goes is what is told.
+    return () => {
+      isLast = false
     }
   }, [review, bridge])
   /** Goes over a recital kept before. */
@@ -586,6 +593,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         // One word of two printed as one: waited at as a whole.
       } else if (at) {
         marks.set(key, { mark: isHelped && at.grade === 'missed' ? 'shown' : at.grade, heard: recital.heardAs[at.index], isHelped })
+      } else if (!marks.has(key) && i < (recital.inSight ?? 0)) {
+        // Heard, and graded at the pause.
+        marks.set(key, { mark: 'ok', isHelped })
       } else if (!marks.has(key)) {
         marks.set(key, { mark: isQuiet && shown.has(key) ? 'ok' : shown.has(key) || given.has(key) ? 'shown' : 'hidden', isHelped, isNext: key === nextKey })
       }
@@ -618,7 +628,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   }, [hearings])
 
   // Where the reciter has got to: the last word reached, or shown if that is further on.
-  const reachedAt = Math.max((recital?.reached ?? 0) - 1, words.findLastIndex(word => shown.has(printedKey(word))), 0)
+  const reachedAt = Math.max((recital?.inSight ?? 0) - 1, words.findLastIndex(word => shown.has(printedKey(word))), 0)
   const counts = useMemo(() => countOutcomes(recital ? outcomesOf(words, recital, shown, given) : []), [recital, words, shown, given])
 
   return {
@@ -665,6 +675,9 @@ const MIC_REFUSED = 'the microphone is not allowed'
 export const reciteErrorText = (t: Strings, error: string) => (error.includes(MIC_REFUSED) ? t.reciteMicRefused : error)
 
 export const mistakesOf = ({ counts, extras }: Review) => counts.wrong + counts.missed + extras.length
+
+/** How many ayahs of a review were recited again and set right. */
+export const correctedOf = ({ retries }: Review) => [...retries.values()].filter(left => left.length === 0).length
 
 /** While reciting: where the reciter has got to, how it is going, the help to ask for, and finish. */
 export function ReciteDock({ recite }: { recite: ReciteSession }) {

@@ -100,41 +100,56 @@ describe('grading a recital', () => {
     expect(withoutFormulas(heard('بسم الله الرحمن الرحيم الحمد لله رب العالمين'), fatihah)).toEqual(fatihah)
   })
 
+  /** What is in sight and what is graded after quick hearings, then careful ones if any. */
+  const following = (expected: string[], quick: string[], careful: string[] = [], isFree?: (i: number) => boolean) => {
+    let now = quick.reduce((now, said) => followSoFar(now, said, expected, isFree), NOT_FOLLOWING)
+    now = careful.reduce((now, said) => followStretch(now, said, expected, isFree), now)
+
+    return recitalOf(now, expected, isFree)
+  }
+
   test('an isti\'adha the model wrote in part, or twice over, is left out, but not the text\'s own', () => {
     for (const said of ['بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', 'من الشيطان الرجيم', 'أعوذ أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ بالله السميع العليم من الشيطان الرجيم']) {
       expect(withoutFormulas([...heard(said), ...mulk], mulk)).toEqual(mulk)
     }
+    // Other words before it are not of it, though the model was not sure of them.
+    const other = heard('قال؟ ربكم؟ الشيطان الرجيم')
+    expect(withoutFormulas(other, mulk)).toEqual(other)
+    // Not from any of its words on, nor with the words before them shown.
     const seek = tokens([16, 98], [16, 98])
-    const from = seek.indexOf('بالله')
-    expect(withoutFormulas(seek.slice(from), seek.slice(from))).toEqual(seek.slice(from))
-    expect(withoutFormulas(seek.slice(from + 1), seek.slice(from))).toEqual(seek.slice(from + 1))
+    seek.forEach((_, from) => {
+      expect(withoutFormulas(seek.slice(from), seek.slice(from))).toEqual(seek.slice(from))
+      expect(withoutFormulas(seek.slice(from), seek, from)).toEqual(seek.slice(from))
+    })
+    expect(following(seek, [], ['بالله من الشيطان الرجيم'], i => i < 4).reached).toBe(seek.length)
   })
 
   test('after an isti\'adha heard in part, words show as they are said, and nobody is stopped', () => {
-    let following = NOT_FOLLOWING
-    for (const said of ['أعوذ', 'أعوذ؟ بالله', 'أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ؟ بالله من الشيطان الرجيم', 'تبارك الذي']) {
-      following = followSoFar(following, said, mulk)
-    }
-    expect(recitalOf(following, mulk).reached).toBe(2)
-    following = followStretch(following, 'بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', mulk)
-    expect(recitalOf(following, mulk)).toMatchObject({ reached: 1, heldAt: undefined })
-    // The stretch cut there, further on: what was heard past it stays, and goes on.
-    following = NOT_FOLLOWING
-    for (const said of ['أعوذ بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم', 'تبارك الذي', 'تبارك الذي بيده الملك وهو عاد']) {
-      following = followSoFar(following, said, mulk)
-    }
-    following = followStretch(following, 'بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', mulk)
-    expect(recitalOf(following, mulk)).toMatchObject({ reached: 5, heldAt: undefined })
-    following = followStretch(following, '… تبارك الذي بيده الملك وهو على كل شيء قدير', mulk)
-    expect(recitalOf(following, mulk)).toMatchObject({ reached: 9, extra: 0, heldAt: undefined })
+    const quick = ['أعوذ', 'أعوذ؟ بالله', 'أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ؟ بالله من الشيطان الرجيم', 'تبارك الذي', 'تبارك الذي بيده الملك وهو عاد']
+    expect(following(mulk, quick).inSight).toBe(5)
+    expect(following(mulk, ['أعوذ', ...quick.slice(1, 4), 'بسم الله', 'بسم الله الرحمن', 'تبارك الذي']).inSight).toBe(2)
+    // The stretch is cut there, short of the recital: what was in sight stays, and is not graded.
+    const cut = 'بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم …'
+    expect(following(mulk, quick, [cut])).toMatchObject({ reached: 0, inSight: 5, heldAt: undefined })
+    // Ended by a pause, they were not said.
+    expect(following(mulk, quick, [cut.replace(' …', '')])).toMatchObject({ reached: 0, inSight: 0 })
+    expect(following(mulk, quick, [cut, '… تبارك الذي بيده الملك وهو على كل شيء قدير'])).toMatchObject({ reached: 9, extra: 0, heldAt: undefined })
   })
 
-  test('a word misheard while half said does not hold back those said after it', () => {
-    let following = NOT_FOLLOWING
-    for (const said of ['تبارك', 'تباركا لن؟', 'تبارك الذي', 'تبارك الذي بيده']) {
-      following = followSoFar(following, said, mulk)
-    }
-    expect(recitalOf(following, mulk).reached).toBe(3)
+  test('a word misheard while half said does not hold back those said after it, once heard so twice', () => {
+    const quick = ['تبارك', 'تباركا لن؟', 'تبارك الذي', 'تبارك الذي بيده', 'تبارك الذي بيده الملك']
+    expect(following(mulk, quick)).toMatchObject({ inSight: 3, reached: 0 })
+  })
+
+  test('what is only in sight is never graded: a word left out, or another ayah said, still shows', () => {
+    const ikhlas = tokens([112, 1], [112, 1])
+    const skipped = following(ikhlas, ['قل الله أحد', 'قل الله أحد', 'قل هو الله أحد'], ['الله أحد'])
+    expect(skipped).toMatchObject({ reached: 1, heldAt: 1, inSight: 1 })
+    const other = following(ikhlas, ['إذا جاء نصر الله والفتح', 'إذا جاء نصر الله والفتح', 'قل هو الله أحد', 'قل هو الله أحد'], ['الله أحد'])
+    expect(other).toMatchObject({ reached: 0, heldAt: 0, inSight: 0 })
+    expect(notInText(other)).toHaveLength(1)
+    const formula = following(ikhlas, ['قل هو الله أحد الله'], ['بسم الله الرحمن الرحيم'])
+    expect(formula.grades.every(grade => grade === undefined)).toBe(true)
   })
 
 

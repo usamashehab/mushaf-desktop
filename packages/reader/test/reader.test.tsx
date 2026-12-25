@@ -942,7 +942,7 @@ describe('reciting from memory', () => {
     expect(first[4]).toHaveClass('is-recite-held')
     expect(first[4]).toHaveAttribute('aria-hidden', 'true')
     expect(first.slice(5).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
-    expect(dock()).toHaveTextContent('قل الكلمة المظلّلة بالأحمر')
+    expect(dock()).toHaveTextContent('قل الكلمة التي في الإطار')
     expect(dock()).not.toHaveTextContent('ابدأ الآن')
     // Going on regardless does not get past it.
     hear('الذي خلق الموت والحياة ليبلوكم')
@@ -953,7 +953,7 @@ describe('reciting from memory', () => {
     expect(wordsOf('67:1')[4]).toHaveClass('is-recite-wrong')
     expect(wordsOf('67:1')[4]).toHaveAttribute('title', 'سُمع: وخلق')
     expect(wordsOf('67:1').slice(5).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
-    expect(dock()).not.toHaveTextContent('قل الكلمة المظلّلة بالأحمر')
+    expect(dock()).not.toHaveTextContent('قل الكلمة التي في الإطار')
 
     // "ليبلوكم" left out; then the ayah said again from its start.
     hear('الذي خلق الموت والحياة أيكم أحسن عملا وهو العزيز الغفور')
@@ -1011,7 +1011,7 @@ describe('reciting from memory', () => {
     const second = wordsOf('67:2')
     expect(second[0]).toHaveClass('is-recite-held')
     expect(second.slice(1).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
-    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('قل الكلمة المظلّلة بالأحمر')
+    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('قل الكلمة التي في الإطار')
     expect(document.querySelector('.recite-alert')).not.toBeNull()
     // Sounded by the app, as the page may not sound outside a click.
     expect(bridge.chime).toHaveBeenCalledTimes(1)
@@ -1396,6 +1396,35 @@ describe('reciting from memory', () => {
       expect(await screen.findByText('تعذّر حفظ هذا التسميع على الجهاز')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'تم' }))
       expect(screen.queryAllByText('حُفظ التسميع في «تسميعاتي»').length).toBeLessThanOrEqual(told)
+    })
+
+    test('an ayah set right is told of as corrected; kept again in vain, it is not said to be saved', async () => {
+      const { bridge, hear, kept } = await reciteKept()
+      hear('تبارك الذي بيده الملك وخلق على كل شيء قدير', { from: 1, to: 5 })
+      hear('وهو على كل شيء قدير', { from: 6, to: 9 })
+      hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 10, to: 20 })
+      await waitFor(() => expect(kept.save).toHaveBeenCalledTimes(1))
+      kept.save.mockRejectedValue(new Error('full'))
+      fireEvent.click(screen.getByRole('button', { name: 'أعد تسميع الآية' }))
+      await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+      hear('تبارك الذي بيده الملك وهو على كل شيء قدير', { from: 21, to: 27 })
+      await waitFor(() => expect(review()).toHaveTextContent('صُحّحت آية'))
+      expect(await screen.findByText('تعذّر حفظ هذا التسميع على الجهاز')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'تم' }))
+      expect(screen.queryByText('حُفظ التسميع في «تسميعاتي»')).not.toBeInTheDocument()
+    })
+
+    test('the ayahs chosen stay while those kept are looked at, and the arrows go between the two, not the pages', async () => {
+      render(<Reader data={data} platform={{ ...platform(), recite: { ...fakeRecite().bridge, kept: { list: async () => [], save: vi.fn(), remove: vi.fn(), sound: vi.fn() } } }} settings={{ page: 562, spread: 'single' }} />)
+      await reciteFrom('67:1')
+      fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '5' } })
+      fireEvent.keyDown(screen.getByRole('tab', { name: 'تسميع جديد' }), { key: 'ArrowLeft' })
+      expect(await screen.findByText('لا تسميعات محفوظة بعد')).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'تسميعاتي' })).toHaveFocus()
+      expect(wordsOf('67:1').length).toBeGreaterThan(0)
+      fireEvent.click(screen.getByRole('tab', { name: 'تسميع جديد' }))
+      expect(screen.getByLabelText('إلى آية')).toHaveValue('5')
     })
 
     test('a recording that comes to nothing is let go of: finished with no word said, or given up', async () => {

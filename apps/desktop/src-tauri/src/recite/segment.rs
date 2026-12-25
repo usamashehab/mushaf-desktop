@@ -126,6 +126,8 @@ pub struct Window {
     pub sound: Vec<f32>,
     /// Whether it was cut from the last without a pause, and begins with the end of it.
     pub is_cut: bool,
+    /// Whether it was cut before a pause: the next begins with the end of it.
+    pub is_short: bool,
     /// Where in all the sound it begins: samples.
     pub at: usize,
 }
@@ -191,7 +193,7 @@ impl Segmenter {
     pub fn finish(&mut self) -> Option<Window> {
         let rest = std::mem::take(&mut self.pending);
         self.buffer.extend_from_slice(&rest);
-        let window = (self.speech_frames >= LAST_SPEECH_FRAMES).then(|| Window { sound: std::mem::take(&mut self.buffer), is_cut: self.is_cut, at: self.start });
+        let window = (self.speech_frames >= LAST_SPEECH_FRAMES).then(|| Window { sound: std::mem::take(&mut self.buffer), is_cut: self.is_cut, is_short: false, at: self.start });
         *self = Self::new();
         window
     }
@@ -250,7 +252,7 @@ impl Segmenter {
         let from = at.saturating_sub(overlap);
         let rest = self.buffer[from * FRAME..].to_vec();
         self.buffer.truncate(at * FRAME);
-        let window = Window { sound: std::mem::replace(&mut self.buffer, rest), is_cut: self.is_cut, at: self.start };
+        let window = Window { sound: std::mem::replace(&mut self.buffer, rest), is_cut: self.is_cut, is_short: overlap > 0, at: self.start };
         self.start += from * FRAME;
         self.is_cut = overlap > 0;
         self.loudness.drain(..from);

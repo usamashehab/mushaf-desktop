@@ -4,8 +4,9 @@ import { printedKey, printedWords, toGoOver, type AyahRef, type Outcome, type Pr
 import { ArrowLeftRight, BookOpen, Check, ChevronDown, Headphones, RotateCcw, Square, Volume2 } from 'lucide-react'
 
 import { useReader } from './context.tsx'
+import { bringUp } from './controls.tsx'
 import type { Strings } from './i18n.ts'
-import { mistakesOf, reciteErrorText, type ReciteSession, type Review } from './Recite.tsx'
+import { correctedOf, mistakesOf, reciteErrorText, type ReciteSession, type Review } from './Recite.tsx'
 import { useTakes } from './takes.ts'
 
 const outcomeLabel = (t: Strings, outcome: Outcome) =>
@@ -58,7 +59,7 @@ export function ReciteReview({ recite, review, onShow, onListen, listeningTo, on
   const [open, setOpen] = useState(lastShown?.ayah ?? issues[0]?.ayah)
   const [isRestOpen, setIsRestOpen] = useState(issues.length === 0 || others.includes(lastShown?.ayah ?? 0))
   const last = useRef<HTMLElement>(null)
-  useEffect(() => last.current?.scrollIntoView({ block: 'nearest' }), [])
+  useEffect(() => bringUp(last.current), [])
   const verdict: [string, string, number][] = [
     ['is-ok', t.reciteRight(counts.ok, n(counts.ok)), counts.ok],
     ['is-wrong', t.reciteWrong(counts.wrong, n(counts.wrong)), counts.wrong],
@@ -67,6 +68,7 @@ export function ReciteReview({ recite, review, onShow, onListen, listeningTo, on
     ['is-shown', t.reciteHinted(counts.shown, n(counts.shown)), counts.shown],
     ['is-unclear', t.reciteUnclear(counts.unclear, n(counts.unclear)), counts.unclear],
   ]
+  const corrected = correctedOf(review)
   const textOf = (word: PracticedWord) => texts.get(printedKey(word))
 
   const row = (ayah: number, words: PracticedWord[] | undefined) => {
@@ -183,6 +185,7 @@ export function ReciteReview({ recite, review, onShow, onListen, listeningTo, on
           {reached ? (
             <div className="recite-counts">
               {verdict.map(([className, label, count], i) => (i === 0 || count > 0 ? <span key={label} className={className}>{label}</span> : null))}
+              {corrected > 0 ? <span className="is-ok">{t.reciteCorrected(corrected, n(corrected))}</span> : null}
             </div>
           ) : null}
         </div>
@@ -200,7 +203,11 @@ export function ReciteReview({ recite, review, onShow, onListen, listeningTo, on
         {others.length > 0 ? (
           <div className="review-list">
             {issues.length > 0 ? (
-              <button type="button" className="disclosure-row" aria-expanded={isRestOpen} onClick={() => setIsRestOpen(!isRestOpen)}>
+              <button type="button" className="disclosure-row" aria-expanded={isRestOpen} onClick={event => {
+                  setIsRestOpen(!isRestOpen)
+                  bringUp(event.currentTarget)
+                }}
+              >
                 <span>{t.otherAyahs(n(others.length))}</span>
                 <ChevronDown className="disclosure" size={18} aria-hidden="true" />
               </button>

@@ -3176,6 +3176,23 @@
   gap: 28px;
 }
 
+/* For a thumb. */
+.reader.is-phone :is(.review-row .button, .kept-recital .button, .kept-recital .icon-button, .dock-finish, .panel-tabs button, .toast button) {
+  min-height: 44px;
+}
+
+/* On its side there is little height: what begins a recital is in one row. */
+.reader.is-phone.is-sideways .panel-foot.is-stacked {
+  flex-direction: row;
+  gap: 8px;
+  padding-block: 6px;
+}
+
+.reader.is-phone.is-sideways .panel-foot.is-stacked :is(.button, .text-button) {
+  flex: 1;
+  width: auto;
+}
+
 /* At the top, off the words being read and the buttons under the thumb. */
 .reader.is-phone .toasts {
   top: calc(64px + var(--safe-top));
