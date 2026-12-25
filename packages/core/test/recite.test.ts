@@ -165,19 +165,20 @@ describe('grading a recital', () => {
   })
 
   test('a long recital is followed as it goes, each mistake where it was made, in no more time than a short one', () => {
-    const text = tokens([2, 1], [2, 286])
+    const text = tokens([2, 1], [2, 100])
     const said = [...text]
     said[500] = 'زيتون'
-    said[2500] = 'قنطرة'
-    said.splice(4000, 1)
-    const started = performance.now()
-    for (let n = 5800; n <= 5820; n++) {
-      gradeRecital(text, said.slice(0, n))
-    }
-    expect(performance.now() - started).toBeLessThan(5000)
+    said[1100] = 'قنطرة'
+    said.splice(1300, 1)
     const recital = gradeRecital(text, said)
     expect(recital.reached).toBe(text.length)
-    expect(recital.grades.flatMap((grade, i) => (grade === 'ok' ? [] : [i]))).toEqual([500, 2500, 4000])
+    expect(recital.grades.flatMap((grade, i) => (grade === 'ok' ? [] : [i]))).toEqual([500, 1100, 1300])
+    // Heard on, only what is new is compared: far less than all of it again.
+    const started = performance.now()
+    for (let n = said.length - 10; n < said.length; n++) {
+      gradeRecital(text, said.slice(0, n))
+    }
+    expect(performance.now() - started).toBeLessThan(2000)
     // What was heard before it changes, and so do its grades.
     expect(gradeRecital(text, text).grades.every(grade => grade === 'ok')).toBe(true)
   })

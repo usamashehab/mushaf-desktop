@@ -2276,6 +2276,8 @@
 }
 
 /* The field draws the focus ring; the input inside it needs none of its own. */
+/* Panels take the focus as they open, for the keys: nothing on them to outline. */
+.reader [tabindex='-1']:focus-visible,
 .reader .search-field input:focus-visible,
 .reader .panel-filter input:focus-visible,
 .reader .bookmark-edit input:focus-visible {

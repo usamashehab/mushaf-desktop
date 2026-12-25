@@ -598,7 +598,7 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
     <div className="dock is-reciting" role="region" aria-label={t.recite}>
       {recite.alerts > 0 ? <span key={recite.alerts} className="recite-flash" aria-hidden="true" /> : null}
       <span className="sr-only" role="status">
-        {title} {hint || isQuiet ? '' : t.reciteMistakes(n(mistakes))}
+        {title} {hint || isQuiet ? '' : mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}
       </span>
       <div className="dock-status">
         <span className={`recite-mic${isListening ? ' is-live' : ''}${isReady ? ' is-ready' : ''}`} style={{ ['--level' as string]: recite.level }} aria-hidden="true">
@@ -613,8 +613,8 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
             <span>{hasNext ? t.quietHint : t.quietOver}</span>
           ) : (
             <span className="recite-counts">
-              <span className={mistakes > 0 ? 'is-wrong' : ''}>{t.reciteMistakes(n(mistakes))}</span>
-              <span className={counts.shown > 0 ? 'is-shown' : ''}>{t.reciteHinted(n(counts.shown))}</span>
+              <span className={mistakes > 0 ? 'is-wrong' : ''}>{mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}</span>
+              {counts.shown > 0 ? <span className="is-shown">{t.reciteHinted(n(counts.shown))}</span> : null}
               {counts.unclear > 0 ? <span className="is-unclear">{t.reciteUnclear(n(counts.unclear))}</span> : null}
             </span>
           )}

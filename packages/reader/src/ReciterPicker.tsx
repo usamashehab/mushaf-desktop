@@ -92,7 +92,7 @@ export function ReciterPicker({ surah }: { surah: number }) {
       (variants.get(variantKey(one)) ?? 0) > 1 && t.recordingNumber(n(Number(one.id.split('/r').at(-1)))),
       one.missing.length > 0 && t.someSurahs(114 - one.missing.length, n(114 - one.missing.length)),
       missing && missingLabel,
-    ].filter(Boolean).join(' · ')
+    ].filter(Boolean).join(t.between)
 
     return (
       <ReciterRow

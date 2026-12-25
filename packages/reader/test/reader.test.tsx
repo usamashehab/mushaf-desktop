@@ -258,7 +258,7 @@ describe('the reader', () => {
   test('words search the ayahs, and a result opens its page', async () => {
     render(<Reader data={data} platform={platform()} settings={{ spread: 'single' }} />)
     await search('لا تأخذه سنة ولا نوم')
-    const result = await screen.findByRole('option', { name: /البقرة · ٢٥٥/ })
+    const result = await screen.findByRole('option', { name: /البقرة: ٢٥٥/ })
     expect(result.querySelector('mark')?.textContent).toBe('لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ')
     fireEvent.click(result)
     await waitFor(() => expect(shownPages()).toEqual([42]))
@@ -445,11 +445,11 @@ describe('the reader', () => {
     render(<Reader data={data} platform={platform()} settings={settings} />)
     fireEvent.keyDown(window, { key: 'm' })
     const rows = () => [...document.querySelectorAll('.bookmark-title')].map(title => title.textContent)
-    expect(rows()).toEqual(['البقرة · ٢٥٥', 'حفظ'])
+    expect(rows()).toEqual(['البقرة: ٢٥٥', 'حفظ'])
     fireEvent.click(screen.getAllByRole('button', { name: 'احذف العلامة' })[0] as HTMLElement)
     expect(rows()).toEqual(['حفظ'])
     fireEvent.click(await screen.findByRole('button', { name: 'تراجع' }))
-    expect(rows()).toEqual(['البقرة · ٢٥٥', 'حفظ'])
+    expect(rows()).toEqual(['البقرة: ٢٥٥', 'حفظ'])
     fireEvent.click(screen.getByRole('button', { name: /حفظ/ }))
     expect(shownPages()).toEqual([7])
   })
@@ -781,7 +781,7 @@ describe('tafsir and recitation', () => {
       fireEvent.click(screen.getByRole('button', { name: '٢' }))
       expect(player()).toHaveTextContent('٢')
       reach(3.5)
-      expect(player()).toHaveTextContent('الإخلاص · ٣')
+      expect(player()).toHaveTextContent('الإخلاص: ٣')
       reach(4.01)
       expect(audio.now).toBe(2)
       reach(4.01)
@@ -800,7 +800,7 @@ describe('tafsir and recitation', () => {
       act(() => void audio.player?.dispatchEvent(new Event('ended')))
       expect(audio.now).toBe(4)
       expect(audio.isPaused).toBe(false)
-      expect(player()).toHaveTextContent('الإخلاص · ٤')
+      expect(player()).toHaveTextContent('الإخلاص: ٤')
     })
 
     test('paused, another reciter waits at the same ayah', async () => {
@@ -1037,7 +1037,7 @@ describe('reciting from memory', () => {
 
     hear('بيده الملك وهو على كل شيء قدير')
     expect(first[2]).toHaveClass('is-recite-ok', 'is-recite-helped')
-    expect(dock()).toHaveTextContent('أخطاء ٠')
+    expect(dock()).toHaveTextContent('بلا أخطاء')
     expect(dock()).toHaveTextContent('بمساعدة ٢')
 
     // The rest of the next ayah, read rather than recited: helped with, not a mistake.
@@ -1045,7 +1045,7 @@ describe('reciting from memory', () => {
     expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-shown'))).toBe(true)
     expect(wordsOf('67:3')[0]).toHaveClass('is-recite-hidden')
     hear('الذي خلق سبع سماوات طباقا ما ترى في خلق الرحمن من تفاوت')
-    expect(dock()).toHaveTextContent('أخطاء ٠')
+    expect(dock()).toHaveTextContent('بلا أخطاء')
     expect(bridge.chime).not.toHaveBeenCalled()
 
     fireEvent.keyDown(window, { key: 'r' })
@@ -1087,7 +1087,7 @@ describe('reciting from memory', () => {
     expect(wordsOf('67:3')[0]).toHaveClass('is-recite-shown')
     expect(wordsOf('67:3')[1]).toHaveClass('is-recite-hidden')
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
-    expect(dock()).toHaveTextContent('بمساعدة ٠')
+    expect(dock()).not.toHaveTextContent('بمساعدة')
     fireEvent.keyDown(window, { key: 'r' })
     await waitFor(() => expect(review()).toHaveTextContent('صحيح ٨'))
     // Stopped short of the range's end, it is not all of it that was flawless.

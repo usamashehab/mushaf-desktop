@@ -87,7 +87,9 @@ export function TopBar(props: TopBarProps) {
               <ChevronDown size={14} aria-hidden="true" />
             </span>
             <span className="location-sub">
-              {t.page} {n(props.page)} · {t.juz} {n(props.juz)}
+              {t.page} {n(props.page)}
+              {t.between}
+              {t.juz} {n(props.juz)}
             </span>
           </span>
         </button>

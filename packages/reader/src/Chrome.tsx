@@ -161,7 +161,9 @@ export function PageSlider({ page, onPage }: { page: number; onPage: (page: numb
       <span className="page-slider-label">
         {t.page} {n(shown)}
         <span>
-          {firstWord ? surahName(firstWord[0]) : ''} · {t.juz} {n(juz)}
+          {firstWord ? surahName(firstWord[0]) : ''}
+          {t.between}
+          {t.juz} {n(juz)}
         </span>
       </span>
       <div className="page-slider-track">
@@ -209,7 +211,7 @@ export function WirdRing({ onClick }: { onClick: () => void }) {
   const read = pagesToday(reading, day)
   const streak = currentStreak(reading, day)
   const share = Math.min(1, read / reading.goal)
-  const title = [t.todayOf(n(read), n(reading.goal)), ...(streak > 0 ? [t.streak(streak, n(streak))] : [])].join(' · ')
+  const title = [t.todayOf(n(read), n(reading.goal)), ...(streak > 0 ? [t.streak(streak, n(streak))] : [])].join(t.between)
 
   return (
     <button type="button" className={`wird${share >= 1 ? ' is-met' : ''}`} onClick={onClick} title={title} aria-label={title}>

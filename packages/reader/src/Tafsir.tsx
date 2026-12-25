@@ -182,7 +182,9 @@ export function TafsirPanel({ ayah, onAyah }: { ayah: AyahRef | undefined; onAya
           ) : null}
           <div className="tafsir-text">{plainHtml(current.passage.html)}</div>
           <p className="tafsir-credit">
-            {t.tafsirs[source]} · {t.tafsirCredit}
+            {t.tafsirs[source]}
+            {t.between}
+            {t.tafsirCredit}
           </p>
         </article>
       ) : (

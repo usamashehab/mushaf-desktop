@@ -208,7 +208,7 @@ export function ReviewStrip({ review, onOpen, onDone }: { review: Review; onOpen
       <span className="dock-text">
         <strong>{t.reciteReview}</strong>
         <span className="recite-counts">
-          <span className={mistakes > 0 ? 'is-wrong' : ''}>{t.reciteMistakes(n(mistakes))}</span>
+          <span className={mistakes > 0 ? 'is-wrong' : ''}>{mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}</span>
         </span>
       </span>
       <button type="button" className="button is-primary" onClick={onOpen}>

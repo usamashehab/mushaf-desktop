@@ -82,7 +82,10 @@ function SurahIndex({ currentSurah }: { currentSurah: number }) {
             <span className="surah-row-names">
               <span className="surah-row-name">{settings.language === 'ar' ? surah.nameArabic : surah.nameSimple}</span>
               <span className="surah-row-sub">
-                {settings.language === 'ar' ? surah.nameSimple : surah.nameEnglish} · {surah.revelation === 'makkah' ? t.makkah : t.madinah} ·{' '}
+                {settings.language === 'ar' ? surah.nameSimple : surah.nameEnglish}
+                {t.between}
+                {surah.revelation === 'makkah' ? t.makkah : t.madinah}
+                {t.between}
                 {t.ayahCount(n(surah.ayahCount))}
               </span>
             </span>
@@ -111,7 +114,9 @@ function JuzIndex({ currentJuz }: { currentJuz: number }) {
                 {t.juz} {n(i + 1)}
               </span>
               <span className="juz-card-sub">
-                {surahName(start.surah)} {n(start.ayah)} · {t.page} {n(page)}
+                {surahName(start.surah)} {n(start.ayah)}
+                {t.between}
+                {t.page} {n(page)}
               </span>
             </button>
             {half ? (
@@ -209,8 +214,12 @@ function BookmarkRow({ mark, index }: { mark: Bookmark; index: number }) {
         >
           <span className="bookmark-title">{mark.label ?? place}</span>
           <span className="bookmark-sub">
-            {mark.label ? `${place} · ` : ''}
-            {t.page} {n(mark.page)} · {t.juz} {n(juz)} · {ago(mark.createdAt)}
+            {mark.label ? `${place}${t.between}` : ''}
+            {t.page} {n(mark.page)}
+            {t.between}
+            {t.juz} {n(juz)}
+            {t.between}
+            {ago(mark.createdAt)}
           </span>
         </button>
       )}
