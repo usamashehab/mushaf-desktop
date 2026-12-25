@@ -101,7 +101,7 @@ fn may_record() -> bool {
 /// Readies the audio session for a recital: the mic in, the mistakes' chime out by the
 /// loudspeaker or the headphones. Bluetooth headphones play but don't listen: their mic
 /// is of telephone quality, and the model hears the phone's own better.
-pub fn open_audio() -> Result<(), String> {
+pub fn open_audio<R: Runtime>(_app: &AppHandle<R>) -> Result<(), String> {
     if !may_record() {
         return Err("the microphone is not allowed: turn it on in Settings › Privacy & Security › Microphone".into());
     }
@@ -120,7 +120,7 @@ pub fn open_audio() -> Result<(), String> {
 }
 
 /// Gives the audio back, so music the recital had silenced goes on.
-pub fn close_audio() {
+pub fn close_audio<R: Runtime>(_app: &AppHandle<R>) {
     // SAFETY: as above. It fails while something still plays; then it is not ours to close.
     let _ = unsafe {
         AVAudioSession::sharedInstance().setActive_withOptions_error(false, AVAudioSessionSetActiveOptions::NotifyOthersOnDeactivation)

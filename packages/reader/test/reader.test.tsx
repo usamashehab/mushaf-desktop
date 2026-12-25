@@ -327,6 +327,31 @@ describe('the reader', () => {
       expect(areBarsAway()).toBe(true)
     })
 
+    test("the phone's back button closes what covers the page, and is the phone's own over the page alone", async () => {
+      const listeners = new Set<() => void>()
+      const onBack = (listener: () => void) => {
+        listeners.add(listener)
+
+        return () => listeners.delete(listener)
+      }
+      const back = () => act(() => listeners.forEach(listener => listener()))
+      render(<Reader data={data} platform={{ ...platform(), onBack }} settings={{ page: 50 }} />)
+      const word = await wordOf('3:5')
+      expect(listeners.size).toBe(0)
+      tap(word)
+      fireEvent.click(document.querySelector('.location')!)
+      expect(document.querySelector('.side-panel')).not.toBeNull()
+      expect(listeners.size).toBe(1)
+      back()
+      expect(document.querySelector('.side-panel')).toBeNull()
+      expect(listeners.size).toBe(0)
+      tap(word)
+      expect(areBarsAway()).toBe(false)
+      back()
+      expect(areBarsAway()).toBe(true)
+      expect(listeners.size).toBe(0)
+    })
+
     test('a surah picked in the index closes it and shows the page alone', async () => {
       show()
       tap(await wordOf('3:5'))

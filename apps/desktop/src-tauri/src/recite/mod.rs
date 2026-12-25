@@ -46,8 +46,30 @@ const FEW_WORDS_SECONDS: f32 = 4.0;
 /// with 3 s to spare; with much less to spare it leaves words out. The encoder downloaded
 /// for a phone (`model::ENCODER`) is made for this length and no other.
 const PHONE_FRAMES: i32 = 768;
-/// A phone has two fast cores; the slow ones only hold them up.
-const PHONE_THREADS: i32 = 2;
+/// An iPhone has two fast cores; the slow ones only hold them up.
+#[cfg(not(target_os = "android"))]
+fn phone_threads() -> i32 {
+    2
+}
+
+/// How many of an Android phone's cores are fast ones, as its kernel rates them.
+#[cfg(target_os = "android")]
+fn phone_threads() -> i32 {
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    let ratings: Vec<u32> = (0..cores)
+        .filter_map(|core| std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{core}/cpu_capacity")).ok())
+        .filter_map(|rating| rating.trim().parse().ok())
+        .collect();
+    fast_among(&ratings)
+}
+
+/// The cores at least half as capable as the best: two at the least, as every phone has,
+/// and four at the most, beyond which more gain little.
+#[cfg(any(target_os = "android", test))]
+fn fast_among(ratings: &[u32]) -> i32 {
+    let best = ratings.iter().copied().max().unwrap_or(0);
+    ratings.iter().filter(|&&rating| rating * 2 >= best).count().clamp(2, 4) as i32
+}
 
 /// The speech model, loaded.
 struct Model {
@@ -68,19 +90,19 @@ pub struct Recite {
 }
 
 /// Whether the GPU can run the model. The iOS simulator's lacks what whisper.cpp asks of
-/// it, and so does an iPhone 11's.
+/// it, and so does an iPhone 11's; on Android it is built without one.
 fn has_gpu() -> bool {
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-    return crate::ios::gpu_can_hear();
+    return crate::phone::gpu_can_hear();
     #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
-    cfg!(not(target_os = "ios"))
+    cfg!(desktop)
 }
 
 impl Model {
     fn load(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let has_gpu = has_gpu();
         #[cfg(target_os = "ios")]
-        crate::ios::keep_core_ml_on_the_processor();
+        crate::phone::keep_core_ml_on_the_processor();
         let mut parameters = WhisperContextParameters::default();
         parameters.use_gpu(parameters.use_gpu && has_gpu);
         // The encoder beside it, if there is one, is loaded with the state.
@@ -88,7 +110,7 @@ impl Model {
             .and_then(|context| context.create_state())
             .map_err(|error| format!("the speech model would not load: {error}"))?;
         // `MUSHAF_RECITE_FRUGAL` hears on a computer as a phone does, to test it there.
-        let is_frugal = (cfg!(target_os = "ios") && !has_gpu) || std::env::var_os("MUSHAF_RECITE_FRUGAL").is_some();
+        let is_frugal = (cfg!(mobile) && !has_gpu) || std::env::var_os("MUSHAF_RECITE_FRUGAL").is_some();
         Ok(Self { state: Mutex::new(state), is_frugal })
     }
 }
@@ -213,7 +235,7 @@ fn transcribe(model: &Model, window: &[f32], care: Care) -> Result<Vec<Said>, St
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
     if model.is_frugal {
-        params.set_n_threads(PHONE_THREADS);
+        params.set_n_threads(phone_threads());
         params.set_audio_ctx(PHONE_FRAMES);
     } else {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
@@ -475,13 +497,13 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
         }
     };
     let _ = app.emit("recite-ended", failure);
-    #[cfg(target_os = "ios")]
+    #[cfg(mobile)]
     {
-        crate::ios::keep_awake(&app, false);
+        crate::phone::keep_awake(&app, false);
         // The last mistake's chime may still be sounding; and another recital may begin.
         std::thread::sleep(Duration::from_secs(1));
         if recite.session.lock().is_ok_and(|session| session.is_none()) {
-            crate::ios::close_audio();
+            crate::phone::close_audio(&app);
         }
     }
 }
@@ -495,11 +517,11 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         if recite.session.lock().map_err(|error| error.to_string())?.is_some() {
             return Err("already listening".to_string());
         }
-        #[cfg(target_os = "ios")]
-        crate::ios::can_hear()?;
+        #[cfg(mobile)]
+        crate::phone::can_hear()?;
         let model = load_model(&handle, &recite)?;
-        #[cfg(target_os = "ios")]
-        crate::ios::open_audio()?;
+        #[cfg(mobile)]
+        crate::phone::open_audio(&handle)?;
         recite.leaving.store(false, Ordering::SeqCst);
         let (sound_tx, sound_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
@@ -511,8 +533,8 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
             .name("recite-hear".into())
             .spawn(move || listen(worker, model, sound_rx, rate, id))
             .map_err(|error| error.to_string())?;
-        #[cfg(target_os = "ios")]
-        crate::ios::keep_awake(&handle, true);
+        #[cfg(mobile)]
+        crate::phone::keep_awake(&handle, true);
         Ok(())
     })
     .await
@@ -575,6 +597,16 @@ mod tests {
         let longest = segment::MAX_FRAMES * segment::FRAME;
         let held = PHONE_FRAMES as usize * RATE as usize / 50;
         assert!(held >= longest + 3 * RATE as usize);
+    }
+
+    #[test]
+    fn only_a_phone_s_fast_cores_hear() {
+        // One best, three nearly as good, four slow; then two fast and six slow.
+        assert_eq!(super::fast_among(&[325, 325, 325, 325, 828, 828, 828, 1024]), 4);
+        assert_eq!(super::fast_among(&[400, 400, 400, 400, 400, 400, 1024, 1024]), 2);
+        // All alike, or a kernel that does not say.
+        assert_eq!(super::fast_among(&[1024; 8]), 4);
+        assert_eq!(super::fast_among(&[]), 2);
     }
 
     /// A voice, and a room's quiet, as `Listening` takes them.

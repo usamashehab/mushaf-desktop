@@ -1,6 +1,8 @@
-# whisper.cpp for iPhones: compiled with the A13's dot products, which make the speech
-# model about four times as fast on the processor. Without this it is compiled for the
-# first 64-bit ARM. Elsewhere it has no effect: a computer's build goes by the computer's
-# own processor. An older iPhone is told it can't (`ios::can_hear`).
+# whisper.cpp for phones: compiled with the dot products of an iPhone 11 (A13) or an Android
+# phone of its age, which make the speech model about four times as fast on the processor.
+# Without this it is compiled for the first 64-bit ARM. Elsewhere it has no effect: a
+# computer's build goes by the computer's own processor. An older phone is told it can't
+# (`can_hear` in ios.rs and android.rs).
 [env]
 GGML_CPU_ARM_ARCH = "armv8.2-a+dotprod+fp16"
+CMAKE_PROJECT_INCLUDE = { value = ".cargo/whisper-android.cmake", relative = true }

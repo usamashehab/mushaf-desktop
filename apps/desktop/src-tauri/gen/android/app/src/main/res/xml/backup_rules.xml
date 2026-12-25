@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and before: the settings are backed up, what can be downloaded again is not. -->
+<full-backup-content>
+    <exclude domain="root" path="fonts" />
+    <exclude domain="root" path="models" />
+    <exclude domain="root" path="app_webview" />
+</full-backup-content>

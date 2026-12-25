@@ -1,3 +1,4 @@
+import { onBackButtonPress } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
@@ -7,14 +8,15 @@ import type { AgentAlert, AgentSession, AgentsBridge, Integration, Platform, Rec
 import { extraFontPath, pageFontPath, type FontFile } from './fonts.ts'
 import { quranComLibrary } from './library.ts'
 
-/** Built for iPhone and iPad, where no coding agents run. */
-const IS_IOS = import.meta.env['TAURI_ENV_PLATFORM'] === 'ios'
+const IS_ANDROID = import.meta.env['TAURI_ENV_PLATFORM'] === 'android'
+/** Built for a phone or a tablet, where no coding agents run. */
+const IS_MOBILE = IS_ANDROID || import.meta.env['TAURI_ENV_PLATFORM'] === 'ios'
 
 export const isTauri = () => '__TAURI_INTERNALS__' in window
 
-// The app serves its fonts on its own scheme; WebView2 on Windows reaches custom
-// schemes as http://<scheme>.localhost.
-const FONTS = navigator.userAgent.includes('Windows') ? 'http://mushaf.localhost/fonts' : 'mushaf://localhost/fonts'
+// The app serves its fonts on its own scheme; WebView2 on Windows and Android's web view
+// reach custom schemes as http://<scheme>.localhost.
+const FONTS = IS_ANDROID || navigator.userAgent.includes('Windows') ? 'http://mushaf.localhost/fonts' : 'mushaf://localhost/fonts'
 
 /** Subscribes now, unsubscribes whenever asked, even before the subscription lands. */
 function on<T>(event: string, listener: (payload: T) => void): () => void {
@@ -67,12 +69,34 @@ const recite: ReciteBridge = {
 }
 
 // A phone stops an app in the background, mic and all: the recital ends there.
-if (IS_IOS) {
+if (IS_MOBILE) {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       void invoke('recite_leave')
     }
   })
+}
+
+/** Keeps what the phone's own bars cover in `--covered-*`, for the reader to stay clear of. */
+function followInsets(insets: { covered(): string }) {
+  const apply = () => {
+    const covered = insets.covered().split(',')
+    for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
+      document.documentElement.style.setProperty(`--covered-${side}`, `${covered[i] ?? 0}px`)
+    }
+  }
+  window.addEventListener('mushaf-insets', apply)
+  apply()
+}
+if (IS_ANDROID && 'MushafInsets' in window) {
+  followInsets(window.MushafInsets as { covered(): string })
+}
+
+/** Takes the back button until unsubscribed; it is then the phone's again, and leaves the app. */
+function onBack(listener: () => void): () => void {
+  const taken = onBackButtonPress(listener)
+
+  return () => void taken.then(back => back.unregister())
 }
 
 /** The reader in the app: fonts from the app's data folder, settings in its config folder. */
@@ -81,7 +105,8 @@ export const tauriPlatform: Platform = {
   extraFont: (pack, which) => `${FONTS}/${extraFontPath(pack, which)}`,
   loadSettings: () => invoke<unknown>('load_settings'),
   saveSettings: (settings: Settings) => invoke('save_settings', { settings }),
-  ...(IS_IOS ? {} : { agents }),
+  ...(IS_MOBILE ? {} : { agents }),
+  ...(IS_ANDROID ? { onBack } : {}),
   library: quranComLibrary(),
   recite,
 }

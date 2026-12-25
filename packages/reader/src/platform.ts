@@ -19,6 +19,11 @@ export interface Platform {
   library?: Library
   /** Hearing the reader recite from memory, where the platform has a mic and the model. */
   recite?: ReciteBridge
+  /**
+   * The phone's back button, where it has one. Listened to only while there is something
+   * to close: otherwise it leaves the app. Returns its unsubscribe.
+   */
+  onBack?(listener: () => void): Unlisten
 }
 
 /**

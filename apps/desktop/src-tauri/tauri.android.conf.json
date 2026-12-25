@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "app.mushaf.android",
+  "build": {
+    "beforeBundleCommand": null
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "مصحف — Mushaf",
+        "backgroundColor": "#f2eee4"
+      }
+    ]
+  },
+  "bundle": {
+    "android": {
+      "minSdkVersion": 28
+    }
+  }
+}

@@ -24,8 +24,8 @@ pub fn read<R: Runtime>(app: &AppHandle<R>) -> serde_json::Value {
 #[tauri::command]
 pub fn load_settings<R: Runtime>(app: AppHandle<R>) -> serde_json::Value {
     let settings = read(&app);
-    #[cfg(target_os = "ios")]
-    crate::ios::follow_theme(&app, &settings);
+    #[cfg(mobile)]
+    crate::phone::follow_theme(&app, &settings);
     settings
 }
 
@@ -41,8 +41,8 @@ pub fn save_settings<R: Runtime>(app: AppHandle<R>, settings: serde_json::Value)
     std::fs::write(&partial, body).map_err(|error| error.to_string())?;
     std::fs::rename(&partial, &path).map_err(|error| error.to_string())?;
     // The agent rules and the tray read them too.
-    #[cfg(target_os = "ios")]
-    crate::ios::follow_theme(&app, &settings);
+    #[cfg(mobile)]
+    crate::phone::follow_theme(&app, &settings);
     #[cfg(desktop)]
     {
         app.state::<crate::agents::Agents>().settings_changed(&settings);

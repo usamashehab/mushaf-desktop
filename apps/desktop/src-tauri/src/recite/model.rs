@@ -124,12 +124,12 @@ pub async fn download_recite_model<R: Runtime>(app: AppHandle<R>) -> Result<(), 
     if is_ready(&app) {
         return Ok(());
     }
-    #[cfg(target_os = "ios")]
-    crate::ios::can_hear()?;
+    #[cfg(mobile)]
+    crate::phone::can_hear()?;
     let folder = folder(&app)?;
     tokio::fs::create_dir_all(&folder).await.map_err(|error| error.to_string())?;
     #[cfg(target_os = "ios")]
-    crate::ios::leave_out_of_backup(&folder);
+    crate::phone::leave_out_of_backup(&folder);
     let client = reqwest::Client::builder()
         .user_agent(concat!("mushaf-desktop/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(30))

@@ -1,8 +1,13 @@
 #[cfg(desktop)]
 mod agents;
 mod fonts;
+// What a phone asks of the app, under one name whichever phone it is.
+#[cfg(target_os = "android")]
+#[path = "android.rs"]
+mod phone;
 #[cfg(target_os = "ios")]
-mod ios;
+#[path = "ios.rs"]
+mod phone;
 mod recite;
 mod settings;
 #[cfg(desktop)]
@@ -62,9 +67,11 @@ pub fn run() {
     let builder = with_agents(builder);
     #[cfg(target_os = "ios")]
     let builder = builder.setup(|app| {
-        ios::clear_top_edge(app.handle());
+        phone::clear_top_edge(app.handle());
         Ok(())
     });
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(phone::plugin());
     builder
         .register_asynchronous_uri_scheme_protocol("mushaf", fonts::protocol)
         .manage(recite::Recite::default())

@@ -383,6 +383,29 @@ whose GPU can't run the speech model, the processor does, given less to hear at 
 `tools/recite-model/encoder.py`, and the rest in whisper.cpp, compiled for that processor by
 `.cargo/config.toml`.
 
+### Build for Android
+
+Early, and the same as on the iPhone. It takes JDK 21, the Android SDK (platform 36) with an
+NDK, CMake, and Rust from [rustup](https://rustup.rs):
+
+```sh
+rustup target add aarch64-linux-android
+export ANDROID_HOME=~/Library/Android/sdk     # on Linux, ~/Android/Sdk
+export NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
+export ANDROID_NDK_ROOT=$NDK_HOME             # CMake looks for it under this name
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$(echo $NDK_HOME/toolchains/llvm/prebuilt/*/sysroot)"
+pnpm --dir apps/desktop exec tauri android build --debug --target aarch64 --apk  # to try it
+pnpm --dir apps/desktop exec tauri android build --target aarch64 --apk          # to sign and give out
+```
+
+It runs on Android 9 and later, on 64-bit ARM alone: the speech model is compiled for it. The
+Android project is in `apps/desktop/src-tauri/gen/android/`, and what differs from the desktop
+in `tauri.android.conf.json`, `src/android.rs` and the Kotlin it calls (`DevicePlugin.kt`).
+
+Reciting from memory takes a processor with dot products (most phones since 2019; an older one
+is told it can't). The processor does all of it, as whisper.cpp's GPU code is left out, and how
+fast that is has not been measured on a phone.
+
 ### Work on the code
 
 ```

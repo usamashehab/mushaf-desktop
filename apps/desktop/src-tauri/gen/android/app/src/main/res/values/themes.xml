@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.mushaf_desktop" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- The paper's edge, until the page is drawn (tauri.conf.json's backgroundColor). -->
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+</resources>

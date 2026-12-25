@@ -685,6 +685,20 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  // Back closes what covers the page, the last opened first; over the page alone, it is the phone's.
+  const isCovered = picked !== undefined || panel !== undefined || (isPhone && barsUp)
+  const back = useRef(() => {})
+  back.current = () => {
+    if (picked) {
+      unpick()
+    } else if (panel) {
+      setPanel(undefined)
+    } else {
+      setBarsUp(false)
+    }
+  }
+  useEffect(() => (isCovered ? platform.onBack?.(() => back.current()) : undefined), [isCovered, platform])
+
   const firstWord = data.layout.pages[settings.page - 1]?.lines.flatMap(line => (line.t === 'ayah' ? line.w : [])).at(0)
   const surahOnPage = firstWord?.[0] ?? 1
   const juzOnPage = data.meta.pages[settings.page - 1]?.juz ?? 1
