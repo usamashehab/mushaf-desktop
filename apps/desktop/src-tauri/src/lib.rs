@@ -97,6 +97,10 @@ pub fn run() {
             recite::recite_stop,
             recite::recite_leave,
             recite::chime::recite_chime,
+            recite::takes::recitals,
+            recite::takes::save_recital,
+            recite::takes::delete_recital,
+            recite::takes::recital_sound,
         ])
         .build(tauri::generate_context!())
         .expect("Mushaf could not start")

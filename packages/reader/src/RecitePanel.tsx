@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { pageOfAyah, printedKey, printedWords, rangeOnPage, toGoOver, type AyahRange, type AyahRef, type Outcome, type PracticedWord } from '@mushaf/core'
-import { Check, Download, Headphones, Mic, MicOff, RotateCcw, Square } from 'lucide-react'
+import { ArrowLeftRight, Check, Download, Headphones, Mic, MicOff, RotateCcw, Square, Trash2, Volume2 } from 'lucide-react'
 
 import { useReader } from './context.tsx'
 import { Toggle } from './controls.tsx'
 import type { Strings } from './i18n.ts'
 import { RangePicker } from './RangePicker.tsx'
 import type { ReciteSession, Review } from './Recite.tsx'
+import { fromKept, useTakes } from './takes.ts'
 
 const MEGABYTE = 1_048_576
+/** How many recitals the app keeps, the last ones. */
+const MOST_KEPT = 20
 
 /** What the app says, on a phone, of a mic its owner did not allow. */
 const MIC_REFUSED = 'the microphone is not allowed'
@@ -50,6 +53,12 @@ function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
       <RangePicker range={range} onChange={setRange} />
       {canHear ? <Toggle label={t.reciteAlertShort} on={settings.reciteAlert} onChange={reciteAlert => update(current => ({ ...current, reciteAlert }))} /> : null}
       <Toggle label={t.reciteFirstWords} on={settings.reciteFirstWords} onChange={reciteFirstWords => update(current => ({ ...current, reciteFirstWords }))} />
+      {canHear && recite.kept ? (
+        <div>
+          <Toggle label={t.reciteKeep} on={settings.reciteKeep} onChange={reciteKeep => update(current => ({ ...current, reciteKeep }))} />
+          <p className="settings-hint">{t.reciteKeepHint(n(MOST_KEPT))}</p>
+        </div>
+      ) : null}
       {error ? (
         <p className="recite-error" role="alert">
           <strong>{t.reciteFailed}</strong> {errorText(t, error)}
@@ -83,7 +92,67 @@ function ReciteSetup({ recite, from, onStart, canHear }: SetupProps) {
         </button>
         <p className="settings-hint">{t.quietNote}</p>
       </div>
+      {recite.kept ? <KeptList recite={recite} /> : null}
     </div>
+  )
+}
+
+/** The recitals kept, the last first: to go over again, or delete. */
+function KeptList({ recite: { kept, reopen } }: { recite: ReciteSession }) {
+  const { t, n, surahName, settings } = useReader()
+  const [recitals, setRecitals] = useState<{ id: string; review: Review }[]>([])
+  // Deleting asks once more, in its own place.
+  const [asked, setAsked] = useState<string>()
+  useEffect(() => {
+    let isHere = true
+    kept?.list().then(
+      all => isHere && setRecitals(all.flatMap(({ id, review }) => fromKept(id, review) ?? []).map(review => ({ id: review.recording as string, review }))),
+      () => {},
+    )
+
+    return () => {
+      isHere = false
+    }
+  }, [kept])
+  if (recitals.length === 0) {
+    return null
+  }
+  const when = new Intl.DateTimeFormat(settings.language === 'ar' ? 'ar-EG' : 'en', { dateStyle: 'medium', timeStyle: 'short' })
+  const remove = (id: string) => {
+    setRecitals(current => current.filter(one => one.id !== id))
+    kept?.remove(id).catch(() => {})
+  }
+
+  return (
+    <section aria-label={t.keptRecitals}>
+      <h3 className="review-title">{t.keptRecitals}</h3>
+      {recitals.map(({ id, review }) => {
+        const { range, reached, counts, extras } = review
+        const mistakes = counts.wrong + counts.missed + extras.length
+
+        return (
+          <div key={id} className="kept-recital">
+            <button type="button" className="kept-open" onClick={() => reopen(review)}>
+              <strong>{t.reciteReached(surahName(range.surah), n(range.from), n(reached?.ayah ?? range.from))}</strong>
+              <span>
+                {when.format(new Date(Number(id)))}
+                {t.between}
+                {mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}
+              </span>
+            </button>
+            {asked === id ? (
+              <button type="button" className="button is-small is-sure" autoFocus onBlur={() => setAsked(undefined)} onClick={() => remove(id)}>
+                {t.deleteSurely}
+              </button>
+            ) : (
+              <button type="button" className="icon-button" onClick={() => setAsked(id)} title={t.deleteRecital} aria-label={t.deleteRecital}>
+                <Trash2 size={18} />
+              </button>
+            )}
+          </div>
+        )
+      })}
+    </section>
   )
 }
 
@@ -98,6 +167,8 @@ interface ReviewProps {
   /** Hears one ayah, or stops hearing it; nothing where there is no library. */
   onListen: ((ayah: AyahRef) => void) | undefined
   listeningTo: AyahRef | undefined
+  /** Stops the reciter. */
+  onQuiet: () => void
   onRetry: (ayah: AyahRef) => void
   /** The ayah last shown on its page from here, to come back to. */
   lastShown: AyahRef | undefined
@@ -107,13 +178,16 @@ interface ReviewProps {
 }
 
 /** How a recital went: its counts, and each ayah to go over, with what was heard in it. */
-function ReciteReview({ recite, review, onShow, onListen, listeningTo, onRetry, lastShown, onAgain, onNewRange, onDone }: ReviewProps) {
+function ReciteReview({ recite, review, onShow, onListen, listeningTo, onQuiet, onRetry, lastShown, onAgain, onNewRange, onDone }: ReviewProps) {
   const { data, t, n, surahName } = useReader()
   const last = useRef<HTMLElement>(null)
   useEffect(() => last.current?.scrollIntoView({ block: 'center' }), [])
   const texts = useMemo(() => printedWords(data.layout), [data.layout])
   const { counts, extras, reached, range } = review
   const issues = toGoOver(review.outcomes)
+  const takes = useTakes(recite.kept, review)
+  // Those with nothing to go over: there to be heard all the same.
+  const others = [...review.takes.keys()].filter(ayah => takes.has(ayah) && !issues.some(issue => issue.ayah === ayah)).sort((a, b) => a - b)
   const surah = surahName(range.surah)
   const tiles: [string, string, number][] = [
     ['is-ok', t.reciteRight(n(counts.ok)), counts.ok],
@@ -134,6 +208,47 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onRetry, 
     </li>
   )
 
+  // The reciter's own voice, the reciter's they learn from, and the one after the other.
+  const sounds = (ayah: AyahRef) => {
+    const isListening = listeningTo?.surah === ayah.surah && listeningTo.ayah === ayah.ayah
+    const isMine = takes.playing === ayah.ayah
+    const play = (onEnd?: () => void) => {
+      onQuiet()
+      void takes.play(ayah, onEnd)
+    }
+
+    return (
+      <>
+        {takes.has(ayah.ayah) ? (
+          <button type="button" className="button is-small" onClick={() => (isMine ? takes.stop() : play())} aria-pressed={isMine}>
+            {isMine ? <Square size={14} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+            {isMine ? t.stopMyVoice : t.myVoice}
+          </button>
+        ) : null}
+        {onListen ? (
+          <button
+            type="button"
+            className="button is-small"
+            onClick={() => {
+              takes.stop()
+              onListen(ayah)
+            }}
+            aria-pressed={isListening}
+          >
+            {isListening ? <Square size={14} aria-hidden="true" /> : <Headphones size={15} aria-hidden="true" />}
+            {isListening ? t.stopRecitation : t.listenToAyah}
+          </button>
+        ) : null}
+        {onListen && takes.has(ayah.ayah) ? (
+          <button type="button" className="button is-small" onClick={() => play(() => onListen(ayah))}>
+            <ArrowLeftRight size={15} aria-hidden="true" />
+            {t.compareVoices}
+          </button>
+        ) : null}
+      </>
+    )
+  }
+
   return (
     <>
       <div className="panel-list panel-form">
@@ -153,7 +268,6 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onRetry, 
         {issues.length > 0 ? <h3 className="review-title">{t.reciteToReview}</h3> : null}
         {issues.map(issue => {
           const left = review.retries.get(issue.ayah)
-          const isListening = listeningTo?.surah === issue.surah && listeningTo.ayah === issue.ayah
 
           return (
             <section key={issue.ayah} ref={lastShown?.ayah === issue.ayah ? last : undefined} className="issue">
@@ -168,12 +282,7 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onRetry, 
                 <ul>{(left ?? issue.words).map(word)}</ul>
               )}
               <div className="issue-actions">
-                {onListen ? (
-                  <button type="button" className="button is-small" onClick={() => onListen(issue)} aria-pressed={isListening}>
-                    {isListening ? <Square size={14} aria-hidden="true" /> : <Headphones size={15} aria-hidden="true" />}
-                    {isListening ? t.stopRecitation : t.listenToAyah}
-                  </button>
-                ) : null}
+                {sounds(issue)}
                 <button type="button" className="button is-small" onClick={() => onRetry(issue)}>
                   <RotateCcw size={14} aria-hidden="true" />
                   {t.retryAyah}
@@ -182,6 +291,20 @@ function ReciteReview({ recite, review, onShow, onListen, listeningTo, onRetry, 
             </section>
           )
         })}
+        {takes.hasFailed ? <p className="recite-error" role="alert">{t.soundFailed}</p> : null}
+        {others.length > 0 ? (
+          <section aria-label={t.otherAyahs}>
+            <h3 className="review-title">{issues.length > 0 ? t.otherAyahs : t.myVoice}</h3>
+            {others.map(ayah => (
+              <div key={ayah} className="other-ayah">
+                <button type="button" className="issue-place" onClick={() => onShow({ surah: range.surah, ayah })}>
+                  {t.ayahOf(surah, n(ayah))}
+                </button>
+                <div className="issue-actions">{sounds({ surah: range.surah, ayah })}</div>
+              </div>
+            ))}
+          </section>
+        ) : null}
       </div>
       <div className="panel-foot">
         <button type="button" className="button" onClick={onAgain}>

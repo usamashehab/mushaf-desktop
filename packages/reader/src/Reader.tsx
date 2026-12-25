@@ -185,7 +185,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     },
   })
   const { heard } = recitation
-  const recite = useRecite(platform.recite, data, { isAlerting: settings.reciteAlert, showFirstWords: settings.reciteFirstWords })
+  const recite = useRecite(platform.recite, data, { isAlerting: settings.reciteAlert, showFirstWords: settings.reciteFirstWords, isKept: settings.reciteKeep })
   // Hidden and shown word by word anywhere; heard only in the app.
   const canPractise = data.searchText !== undefined
   const canHear = platform.recite !== undefined && canPractise
@@ -205,8 +205,8 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
           ? t.reciteUnclearWord(mark.heard)
           : mark.mark === 'missed'
             ? t.reciteMissedWord
-            : mark.mark === 'hint'
-              ? t.reciteHintWord
+            : mark.mark === 'held'
+              ? t.reciteHeldWord
               : mark.isHelped
                 ? t.reciteHintedWord
                 : undefined,
@@ -819,6 +819,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                     recite.retry(ayah)
                   }}
                   lastShown={reviewed}
+                  onQuiet={recitation.stop}
                   onListen={
                     platform.library
                       ? ayah => (recitation.isOn && heard?.ayah === ayah.ayah && heard.surah === ayah.surah ? recitation.stop() : recitation.startAlone(ayah))
@@ -858,7 +859,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
               // The click that ends a drag is not a click on what it ends over.
               if (swipe.dragged.current) {
                 event.stopPropagation()
-              } else if ((event.target as Element).closest('.is-recite-next')) {
+              } else if ((event.target as Element).closest('.is-recite-next, .is-recite-held')) {
                 // The next word, touched where it is hidden, shows.
                 event.stopPropagation()
                 recite.showNext()

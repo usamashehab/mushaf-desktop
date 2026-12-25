@@ -116,6 +116,8 @@ pub struct Segmenter {
     floor: f32,
     /// Whether the window being gathered begins with the end of the last one, heard again.
     is_cut: bool,
+    /// Where in all the sound so far `buffer` begins: samples.
+    start: usize,
 }
 
 /// A window to hear.
@@ -124,6 +126,8 @@ pub struct Window {
     pub sound: Vec<f32>,
     /// Whether it was cut from the last without a pause, and begins with the end of it.
     pub is_cut: bool,
+    /// Where in all the sound it begins: samples.
+    pub at: usize,
 }
 
 impl Default for Segmenter {
@@ -142,6 +146,7 @@ impl Segmenter {
             quiet_frames: 0,
             floor: 0.0,
             is_cut: false,
+            start: 0,
         }
     }
 
@@ -186,7 +191,7 @@ impl Segmenter {
     pub fn finish(&mut self) -> Option<Window> {
         let rest = std::mem::take(&mut self.pending);
         self.buffer.extend_from_slice(&rest);
-        let window = (self.speech_frames >= LAST_SPEECH_FRAMES).then(|| Window { sound: std::mem::take(&mut self.buffer), is_cut: self.is_cut });
+        let window = (self.speech_frames >= LAST_SPEECH_FRAMES).then(|| Window { sound: std::mem::take(&mut self.buffer), is_cut: self.is_cut, at: self.start });
         *self = Self::new();
         window
     }
@@ -245,7 +250,8 @@ impl Segmenter {
         let from = at.saturating_sub(overlap);
         let rest = self.buffer[from * FRAME..].to_vec();
         self.buffer.truncate(at * FRAME);
-        let window = Window { sound: std::mem::replace(&mut self.buffer, rest), is_cut: self.is_cut };
+        let window = Window { sound: std::mem::replace(&mut self.buffer, rest), is_cut: self.is_cut, at: self.start };
+        self.start += from * FRAME;
         self.is_cut = overlap > 0;
         self.loudness.drain(..from);
         let threshold = self.threshold();
@@ -264,6 +270,7 @@ impl Segmenter {
             let drop = self.loudness.len() - frames;
             self.loudness.drain(..drop);
             self.buffer.drain(..drop * FRAME);
+            self.start += drop * FRAME;
         }
     }
 }
@@ -372,7 +379,8 @@ mod tests {
         assert!(segmenter.hushed().is_none());
         assert!(segmenter.push(&silence(0.3)).is_empty());
         let hushed = segmenter.hushed().expect("gone quiet").to_vec();
-        assert_eq!(segmenter.push(&silence(0.3)), vec![Window { sound: hushed, is_cut: false }]);
+        let windows = segmenter.push(&silence(0.3));
+        assert!(windows.len() == 1 && windows[0].sound == hushed && !windows[0].is_cut);
         assert!(segmenter.hushed().is_none());
     }
 

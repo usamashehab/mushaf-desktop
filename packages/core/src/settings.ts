@@ -74,6 +74,8 @@ export interface Settings {
   pageSound: boolean
   /** While reciting from memory, a quiet sound at a mistake: a word wrong, left out, or another ayah said. */
   reciteAlert: boolean
+  /** Keep the sound of a recital on the device, to listen to again. */
+  reciteKeep: boolean
   /** While reciting from memory, each ayah's first word shows, to begin it by. */
   reciteFirstWords: boolean
   fit: Fit
@@ -133,6 +135,7 @@ export const DEFAULT_SETTINGS: Settings = {
   speed: 1,
   pageSound: false,
   reciteAlert: true,
+  reciteKeep: true,
   reciteFirstWords: false,
   fit: 'auto',
   zoom: 1,
@@ -256,6 +259,7 @@ export function migrateSettings(stored: unknown): Settings {
     speed: pick(raw['speed'], SPEEDS, d.speed),
     pageSound: boolean(raw['pageSound'], d.pageSound),
     reciteAlert: boolean(raw['reciteAlert'], d.reciteAlert),
+    reciteKeep: boolean(raw['reciteKeep'], d.reciteKeep),
     reciteFirstWords: boolean(raw['reciteFirstWords'], d.reciteFirstWords),
     fit: pick(raw['fit'], ['auto', 'page', 'width'] as const, d.fit),
     zoom: clampZoom(number(raw['zoom'], d.zoom, 0, Number.MAX_SAFE_INTEGER)),

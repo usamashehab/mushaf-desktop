@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { PackLayout, QuranMeta, SearchText, Settings } from '@mushaf/core'
@@ -17,6 +17,7 @@ import {
   type ReaderData,
   type Recitation,
   type ReciteBridge,
+  type Span,
 } from '../src/index.ts'
 
 import layout from '../../../data/packs/qcf-v2/layout.json' with { type: 'json' }
@@ -872,7 +873,7 @@ describe('reciting from memory', () => {
 
   /** A mic and model that hear what the test says. */
   const fakeRecite = (ready = true) => {
-    const heard = new Set<(text: string) => void>()
+    const heard = new Set<(text: string, at?: Span) => void>()
     const hearing = new Set<(text: string) => void>()
     const ended = new Set<(error: string | null) => void>()
     const subscribe =
@@ -890,7 +891,7 @@ describe('reciting from memory', () => {
         onProgress(50, 100)
         ready = true
       }),
-      start: vi.fn(async () => {}),
+      start: vi.fn<ReciteBridge['start']>(async () => {}),
       stop: vi.fn(async () => {
         setTimeout(() => ended.forEach(listener => listener(null)), 0)
       }),
@@ -903,7 +904,7 @@ describe('reciting from memory', () => {
 
     return {
       bridge,
-      hear: (text: string) => act(() => heard.forEach(listener => listener(text))),
+      hear: (text: string, at?: Span) => act(() => heard.forEach(listener => listener(text, at))),
       hearSoFar: (text: string) => act(() => hearing.forEach(listener => listener(text))),
       fail: (error: string) => act(() => ended.forEach(listener => listener(error))),
     }
@@ -937,13 +938,27 @@ describe('reciting from memory', () => {
     hear('تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَخَلَقَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ')
     const first = wordsOf('67:1')
     expect(first.slice(0, 4).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
-    expect(first[4]).toHaveClass('is-recite-wrong')
-    expect(first[4]).toHaveAttribute('title', 'سُمع: وخلق')
-    expect(screen.getByRole('region', { name: 'التسميع' })).not.toHaveTextContent('ابدأ الآن')
+    // The recital stops there: the word in red, hidden still, and nothing said past it shown.
+    expect(first[4]).toHaveClass('is-recite-held')
+    expect(first[4]).toHaveAttribute('aria-hidden', 'true')
+    expect(first.slice(5).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    expect(dock()).toHaveTextContent('قل الكلمة المظلّلة بالأحمر')
+    expect(dock()).not.toHaveTextContent('ابدأ الآن')
+    // Going on regardless does not get past it.
+    hear('الذي خلق الموت والحياة ليبلوكم')
     expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
 
-    // "ليبلوكم" left out.
+    // Said, it goes on, and the word keeps its mark.
+    hear('وهو على كل شيء قدير')
+    expect(wordsOf('67:1')[4]).toHaveClass('is-recite-wrong')
+    expect(wordsOf('67:1')[4]).toHaveAttribute('title', 'سُمع: وخلق')
+    expect(wordsOf('67:1').slice(5).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
+    expect(dock()).not.toHaveTextContent('قل الكلمة المظلّلة بالأحمر')
+
+    // "ليبلوكم" left out; then the ayah said again from its start.
     hear('الذي خلق الموت والحياة أيكم أحسن عملا وهو العزيز الغفور')
+    expect(wordsOf('67:2')[4]).toHaveClass('is-recite-held')
+    hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
     const second = wordsOf('67:2')
     expect(second[4]).toHaveClass('is-recite-missed')
     expect(second[5]).toHaveClass('is-recite-ok')
@@ -984,7 +999,7 @@ describe('reciting from memory', () => {
     expect(bridge.chime).not.toHaveBeenCalled()
   })
 
-  test('another ayah said in place of the next shows its first word, until it is said', async () => {
+  test('another ayah said in place of the next stops the recital at its first word, until it is said or shown', async () => {
     const { bridge, hear } = fakeRecite()
     render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
     await reciteFrom('67:1')
@@ -994,16 +1009,26 @@ describe('reciting from memory', () => {
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
     hear('قل هو الله أحد الله الصمد')
     const second = wordsOf('67:2')
-    expect(second[0]).toHaveClass('is-recite-hint')
+    expect(second[0]).toHaveClass('is-recite-held')
     expect(second.slice(1).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
-    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('ليست هذه الآية، أولها: «الذي»')
+    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('قل الكلمة المظلّلة بالأحمر')
     expect(document.querySelector('.recite-alert')).not.toBeNull()
     // Sounded by the app, as the page may not sound outside a click.
     expect(bridge.chime).toHaveBeenCalledTimes(1)
 
     hear('الذي خلق الموت والحياة')
     expect(wordsOf('67:2')[0]).toHaveClass('is-recite-ok')
-    expect(document.querySelector('.is-recite-hint')).toBeNull()
+    expect(document.querySelector('.is-recite-held')).toBeNull()
+
+    // Missed again, and shown on asking: it need not be said to go on, and is not remembered.
+    hear('أيكم أحسن عملا وهو')
+    expect(wordsOf('67:2')[4]).toHaveClass('is-recite-held')
+    fireEvent.click(wordsOf('67:2')[4] as HTMLElement)
+    expect(wordsOf('67:2')[4]).toHaveClass('is-recite-helped')
+    expect(document.querySelector('.is-recite-held')).toBeNull()
+    hear('أيكم أحسن عملا وهو العزيز الغفور')
+    expect(wordsOf('67:2').at(-2)).toHaveClass('is-recite-ok')
+    expect(wordsOf('67:2')[4]).toHaveClass('is-recite-helped')
   })
 
   test('the first time, the model downloads before the mic opens', async () => {
@@ -1063,6 +1088,7 @@ describe('reciting from memory', () => {
     // Outside the range nothing is hidden.
     expect(wordsOf('67:3')[0]).not.toHaveClass('is-recite-hidden')
     hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    hear('وهو على كل شيء قدير')
     expect(bridge.stop).not.toHaveBeenCalled()
     hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
     expect(bridge.stop).toHaveBeenCalledTimes(1)
@@ -1161,6 +1187,7 @@ describe('reciting from memory', () => {
   test('an ayah set right, then said wrong, is not right any more', async () => {
     const { hear } = await reciting()
     hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    hear('وهو على كل شيء قدير')
     fireEvent.click(await screen.findByRole('button', { name: 'أعد تسميع الآية' }))
     await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
@@ -1226,6 +1253,7 @@ describe('reciting from memory', () => {
   test('an ayah recited again, given up as its mic opens, leaves the review as it was', async () => {
     const { bridge, hear } = await reciting()
     hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    hear('وهو على كل شيء قدير')
     const again = await screen.findByRole('button', { name: 'أعد تسميع الآية' })
     bridge.start.mockImplementation(() => new Promise<void>(() => {}))
     fireEvent.click(again)
@@ -1256,6 +1284,77 @@ describe('reciting from memory', () => {
     await begin()
     expect(await screen.findByRole('alert')).toHaveTextContent('no microphone found')
     expect(document.querySelector('.is-recite-hidden')).toBeNull()
+  })
+
+  describe('kept on the device', () => {
+    const reciteKept = async () => {
+      const kept = {
+        list: vi.fn(async (): Promise<{ id: string; review: unknown }[]> => []),
+        save: vi.fn(async (_id: string, _review: unknown) => {}),
+        remove: vi.fn(async () => {}),
+        sound: vi.fn(async (_id: string, { from, to }: Span) => new Int16Array(Math.round((to - from) * 16_000)).fill(900).buffer as ArrayBuffer),
+      }
+      const fake = fakeRecite()
+      fake.bridge.start.mockImplementation(async (keep, into) => (keep ? (into ?? '1766650000000') : null))
+      const where = { ...platform(), library: { tafsir: vi.fn(), recitation: vi.fn(async () => { throw new Error('offline') }) } as unknown as Library, recite: { ...fake.bridge, kept } }
+      const { unmount } = render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single' }} />)
+      await reciteFrom('67:1')
+      fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '2' } })
+      await begin()
+      await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+
+      return { ...fake, kept, where, unmount }
+    }
+
+    test('each ayah is heard again from where it was recited, and beside the reciter', async () => {
+      const played = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+      URL.createObjectURL = vi.fn(() => 'blob:mine')
+      URL.revokeObjectURL = vi.fn()
+      const { bridge, hear, kept } = await reciteKept()
+      expect(bridge.start).toHaveBeenCalledWith(true, undefined)
+      hear('تبارك الذي بيده الملك وهو على كل شيء قدير', { from: 1, to: 7 })
+      // A word missed, then the ayah again from its start: its sound is the last of the two.
+      hear('الذي خلق الموت والحياة أيكم أحسن عملا', { from: 8, to: 13 })
+      hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 15, to: 24 })
+      await waitFor(() => expect(review()).toHaveTextContent('فائت ١'))
+      expect(kept.save).toHaveBeenLastCalledWith('1766650000000', expect.objectContaining({ v: 1, range: { surah: 67, from: 1, to: 2 } }))
+
+      // The ayah with a mistake first, then the other.
+      const mine = screen.getAllByRole('button', { name: 'تلاوتي' })
+      expect(mine).toHaveLength(2)
+      fireEvent.click(mine[0] as HTMLElement)
+      await waitFor(() => expect(played).toHaveBeenCalled())
+      expect(kept.sound).toHaveBeenLastCalledWith('1766650000000', { from: 15, to: 24 })
+      fireEvent.click(screen.getByRole('button', { name: 'أوقف تلاوتي' }))
+      fireEvent.click(mine[1] as HTMLElement)
+      await waitFor(() => expect(kept.sound).toHaveBeenLastCalledWith('1766650000000', { from: 1, to: 7 }))
+      expect(screen.getAllByRole('button', { name: 'قارن بالقارئ' })).toHaveLength(2)
+      played.mockRestore()
+    })
+
+    test('a recital kept is opened again, and deleted only when asked twice', async () => {
+      const { hear, kept, where, unmount } = await reciteKept()
+      hear('تبارك الذي بيده الملك وهو على كل شيء قدير الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 1, to: 16 })
+      await waitFor(() => expect(kept.save).toHaveBeenCalled())
+      // As it comes back from the device.
+      const saved = JSON.parse(JSON.stringify(kept.save.mock.lastCall?.[1])) as unknown
+      unmount()
+      kept.list.mockResolvedValue([{ id: '1766650000000', review: saved }, { id: '1', review: { v: 9 } }])
+      render(<Reader data={data} platform={where} settings={{ page: 562, spread: 'single' }} />)
+      fireEvent.click(screen.getByRole('button', { name: 'التسميع' }))
+      const list = await screen.findByRole('region', { name: 'تسميعات محفوظة' })
+      expect(within(list).getAllByRole('button')).toHaveLength(2)
+      fireEvent.click(within(list).getByRole('button', { name: /الملك: من ١ إلى ٢/ }))
+      expect(review()).toHaveTextContent('أحسنت')
+      expect(screen.getAllByRole('button', { name: 'تلاوتي' })).toHaveLength(2)
+
+      fireEvent.click(screen.getByRole('button', { name: 'مقطع آخر' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'احذف هذا التسميع' }))
+      expect(kept.remove).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'احذفه نهائيًا' }))
+      expect(kept.remove).toHaveBeenCalledWith('1766650000000')
+      expect(screen.queryByRole('region', { name: 'تسميعات محفوظة' })).not.toBeInTheDocument()
+    })
   })
 
   test('the next word is there to ask for while the mic is still opening', async () => {

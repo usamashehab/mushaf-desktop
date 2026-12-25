@@ -59,7 +59,7 @@
   -webkit-text-stroke: 0.028em currentColor;
 }
 
-.reader[data-weight] .mushaf-word.is-recite-hidden {
+.reader[data-weight] .mushaf-word:is(.is-recite-hidden, .is-recite-held) {
   -webkit-text-stroke: 0;
 }
 
@@ -214,4 +214,63 @@
 .recite-quiet .settings-hint {
   margin: 8px 0 0;
   text-align: center;
+}
+
+/* ───────────── Hearing oneself: an ayah's sounds, and the recitals kept ───────────── */
+
+.issue-actions {
+  flex-wrap: wrap;
+}
+
+.reader .issue-actions .button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.other-ayah {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding-block: 8px;
+}
+
+:is(.other-ayah + .other-ayah, .kept-recital + .kept-recital) {
+  border-block-start: 1px solid var(--line);
+}
+
+.other-ayah .issue-actions {
+  margin: 0;
+}
+
+.kept-recital {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kept-recital .kept-open {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 56px;
+  justify-content: center;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+
+.kept-recital .kept-open span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.reader .kept-recital .is-sure {
+  border-color: var(--mark-wrong);
+  color: var(--mark-wrong);
 }

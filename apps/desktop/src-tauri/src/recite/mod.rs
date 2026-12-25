@@ -8,6 +8,7 @@
 pub mod chime;
 pub mod model;
 pub mod segment;
+pub mod takes;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -18,6 +19,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
+use takes::Take;
 use segment::{halves, level, to_mono, Resampler, Segmenter, Window, RATE};
 
 /// A segment the model thinks more likely silence than speech is left out.
@@ -353,7 +355,15 @@ enum Told {
     SoFar(String),
     /// A stretch, heard carefully at its pause (`recite-heard`); sent even when empty, as
     /// it ends what was heard of the stretch so far.
-    Stretch(String),
+    Stretch(Stretch),
+}
+
+/// What was heard of a stretch, and when it was said: seconds from the recital's start.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+struct Stretch {
+    text: String,
+    from: f64,
+    to: f64,
 }
 
 /// The recital heard as it comes: a window at each pause, and what has been said of the
@@ -405,7 +415,9 @@ impl Listening {
     }
 
     fn stretch(&mut self, window: &Window, hear: &mut Hear) -> Result<Told, String> {
-        Ok(Told::Stretch(Self::told(window.is_cut, self.hear_ended(&window.sound, hear)?)))
+        let seconds = |samples: usize| samples as f64 / f64::from(RATE);
+        let text = Self::told(window.is_cut, self.hear_ended(&window.sound, hear)?);
+        Ok(Told::Stretch(Stretch { text, from: seconds(window.at), to: seconds(window.at + window.sound.len()) }))
     }
 
     /// 16 kHz sound in; what to tell the page out.
@@ -449,7 +461,7 @@ impl Listening {
 }
 
 /// Hears the recital: sound in, until the mic is gone, what was heard out to the page.
-fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<f32>>, rate: u32, id: u64) {
+fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<f32>>, rate: u32, id: u64, mut take: Option<Take>) {
     let mut resampler = Resampler::new(rate);
     let mut listening = Listening::new();
     let mut resampled = Vec::new();
@@ -459,11 +471,13 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
     let mut hear = |window: &[f32], care: Care| hear(&model, window, care);
     let recite = app.state::<Recite>();
     let is_leaving = || recite.leaving.load(Ordering::SeqCst);
+    // Its sound goes after what an earlier recital of it has: so are its moments told.
+    let before = take.as_ref().map_or(0.0, |take| take.before as f64 / f64::from(RATE));
     let tell = |told: Vec<Told>| {
         for told in told {
             let _ = match told {
                 Told::SoFar(text) => app.emit("recite-hearing", text),
-                Told::Stretch(text) => app.emit("recite-heard", text),
+                Told::Stretch(Stretch { text, from, to }) => app.emit("recite-heard", Stretch { text, from: from + before, to: to + before }),
             };
         }
     };
@@ -479,6 +493,10 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
             if file.write_all(&bytes).is_err() {
                 recording = None;
             }
+        }
+        // No more room, say: the recital goes on, heard and not kept.
+        if take.as_mut().is_some_and(|take| take.write(&resampled).is_err()) {
+            take = None;
         }
         for chunk in resampled.chunks(LEVEL_EVERY) {
             meter.extend_from_slice(chunk);
@@ -507,6 +525,10 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
             Err(error) => failure = Some(error),
         }
     }
+    // Whole before the page is told it is over, and asks for it.
+    if let Some(take) = take {
+        let _ = take.finish();
+    }
     if let Ok(mut session) = recite.session.lock() {
         if session.as_ref().is_some_and(|(current, _)| *current == id) {
             *session = None;
@@ -524,9 +546,10 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
     }
 }
 
-/// Starts hearing the reciter: loads the model (once), opens the mic.
+/// Starts hearing the reciter: loads the model (once), opens the mic. With `keep`, the
+/// sound is kept too, in a recital of its own or at the end of `into`: gives back which.
 #[tauri::command]
-pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Option<String>) -> Result<Option<String>, String> {
     let handle = app.clone();
     app.state::<Recite>().leaving.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
@@ -547,6 +570,11 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         }
         #[cfg(mobile)]
         crate::phone::open_audio(&handle)?;
+        // One that can't be kept is still heard.
+        let take = keep.then(|| takes::folder(&handle).and_then(|folder| Take::open(&folder, into.as_deref()))).and_then(|take| {
+            take.inspect_err(|error| eprintln!("recite: not kept: {error}")).ok()
+        });
+        let kept_in = take.as_ref().map(|take| take.id.clone());
         let (sound_tx, sound_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
         let rate = open_mic(sound_tx, stop_rx)?;
@@ -559,11 +587,11 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         let worker = handle.clone();
         std::thread::Builder::new()
             .name("recite-hear".into())
-            .spawn(move || listen(worker, model, sound_rx, rate, id))
+            .spawn(move || listen(worker, model, sound_rx, rate, id, take))
             .map_err(|error| error.to_string())?;
         #[cfg(mobile)]
         crate::phone::keep_awake(&handle, true);
-        Ok(())
+        Ok(kept_in)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -618,7 +646,7 @@ pub fn shut_down<R: Runtime>(app: &AppHandle<R>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{segment, strip_special, Care, Listening, Told, PHONE_FRAMES, RATE};
+    use super::{segment, strip_special, Care, Listening, Stretch, Told, PHONE_FRAMES, RATE};
 
     #[test]
     fn a_phone_s_model_holds_the_longest_window() {
@@ -657,7 +685,10 @@ mod tests {
                 told.extend(listening.push(chunk, &mut hear).unwrap());
             }
         }
-        assert_eq!(told.last(), Some(&Told::Stretch("تبارك الذي".into())));
+        let Some(Told::Stretch(Stretch { text, from, to })) = told.last() else { panic!("no stretch") };
+        assert_eq!(text, "تبارك الذي");
+        // Said from the first second to the third, with a little quiet about it.
+        assert!((0.5..=1.0).contains(from) && (3.0..=3.5).contains(to), "{from} {to}");
         assert_eq!(told.iter().filter(|told| matches!(told, Told::Stretch(_))).count(), 1);
         assert_eq!(careful, 1);
     }
@@ -729,12 +760,12 @@ mod recital {
         };
         let mut write = |told: Vec<Told>, at: f32, fed: f32| {
             for told in told {
-                let (kind, text) = match told {
-                    Told::SoFar(text) => ("so far", text),
-                    Told::Stretch(text) => ("window", text),
+                let (kind, text, from, to) = match told {
+                    Told::SoFar(text) => ("so far", text, 0.0, 0.0),
+                    Told::Stretch(Stretch { text, from, to }) => ("window", text, from, to),
                 };
                 lines.push(format!(
-                    "{{\"at\":{at:.2},\"fed\":{fed:.2},\"kind\":\"{kind}\",\"text\":\"{}\"}}",
+                    "{{\"at\":{at:.2},\"fed\":{fed:.2},\"kind\":\"{kind}\",\"from\":{from:.2},\"to\":{to:.2},\"text\":\"{}\"}}",
                     text.replace('"', "")
                 ));
             }
@@ -766,7 +797,7 @@ mod recital {
         windows.extend(segmenter.finish());
         // With WHOLE, the recording is one window, as the app cut it (from RECITE_DUMP).
         if std::env::var_os("WHOLE").is_some() {
-            windows = vec![Window { sound: samples.clone(), is_cut: false }];
+            windows = vec![Window { sound: samples.clone(), is_cut: false, at: 0 }];
         }
         for window in &windows {
             println!("sent: {}", hear(&model, &window.sound, Care::Careful).expect("heard"));

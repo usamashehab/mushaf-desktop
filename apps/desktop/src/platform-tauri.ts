@@ -59,19 +59,27 @@ const recite: ReciteBridge = {
       stop()
     }
   },
-  start: async () => {
-    await invoke('recite_start')
+  start: async (keep = false, into) => {
+    const id = await invoke<string | null>('recite_start', { keep, into })
     // Left while the mic was opening, and perhaps before the app's side was asked to: it closes.
     if (IS_MOBILE && document.hidden) {
       await invoke('recite_leave')
     }
+
+    return id
   },
   stop: () => invoke('recite_stop'),
   chime: () => void invoke('recite_chime'),
-  onHeard: listener => on<string>('recite-heard', listener),
+  onHeard: listener => on<{ text: string; from: number; to: number }>('recite-heard', ({ text, ...at }) => listener(text, at)),
   onHearing: listener => on<string>('recite-hearing', listener),
   onLevel: listener => on<number>('recite-level', listener),
   onEnded: listener => on<string | null>('recite-ended', listener),
+  kept: {
+    list: () => invoke<{ id: string; review: unknown }[]>('recitals'),
+    save: (id, review) => invoke('save_recital', { id, review }),
+    remove: id => invoke('delete_recital', { id }),
+    sound: (id, { from, to }) => invoke<ArrayBuffer>('recital_sound', { id, from, to }),
+  },
 }
 
 // A phone stops an app in the background, mic and all: the recital ends there.

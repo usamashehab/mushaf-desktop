@@ -141,32 +141,8 @@ export function countOutcomes(outcomes: PracticedWord[]): OutcomeCounts {
   return counts
 }
 
-/** Words heard on end up to the last before a recital is taken to have come to its end. */
-const RUN_IN = 8
-/** Words missed in a row that are a jump, not a slip: on the way, and just before the end. */
-const JUMP = 4
-const JUMP_NEAR_END = 2
-/** Words recited on from a jump that show an ayah was forgotten, not the ending said early: more than any refrain has. */
-const GONE_ON = 20
-
-/**
- * Whether a recital has come to the last word by reciting its way there. A phrase like
- * the ending said early, as Ar-Rahman's refrain is, reaches it too, but by a jump.
- */
-export function isComplete({ grades }: Recital): boolean {
-  const last = grades.at(-1)
-  if (last !== 'ok' && last !== 'unclear') {
-    return false
-  }
-  let missed = 0
-
-  return grades.every((grade, i) => {
-    missed = grade === 'missed' ? missed + 1 : 0
-    const after = grades.length - i - 1
-
-    return missed < (after < RUN_IN ? JUMP_NEAR_END : JUMP) || after >= GONE_ON
-  })
-}
+/** Whether a recital has come to the last word: it gets there only by way of every word before it. */
+export const isComplete = ({ grades, reached, heldAt }: Recital): boolean => reached === grades.length && heldAt === undefined
 
 /**
  * What is left to go over in an ayah recited again: what went wrong this time, and what

@@ -195,23 +195,26 @@ and star the ones you like. Some are not of the whole Quran; the list says which
 begin with, and listens as you recite. Begin when the bar says to: the mic is open then. Each
 word comes back as you reach it: plain when right, underlined with a red wave when you said
 another word, with two red lines when you skipped it, and with amber dots when the model
-could not make it out clearly enough to say. A quiet sound marks each mistake (you can turn it off
+could not make it out clearly enough to say. Miss a word, some words or an ayah, or say another
+word, and the recital waits there: the word is marked in red, still hidden, nothing you say past
+it shows, and it goes on once you say it, from the word itself or from earlier in the ayah. A quiet sound marks each mistake (you can turn it off
 before you begin). The page turns as you go.
 
 Stuck? The large **Next word** button (H) shows the next one, as does touching its outlined
-place on the page, and **Show ayah** shows the rest of the ayah. Say
-another ayah in place of the next, and the word you should have said shows by itself. A word
-shown to you keeps an outline and is counted apart: it is never counted as right.
+place on the page, and **Show ayah** shows the rest of the ayah. A word
+shown to you need not be said to go on; it keeps an outline and is counted apart, never as right.
 
 Reaching the last word, or **Finish**, shows how it went: each ayah to go over, with the words
-in it and what was heard, to listen to or to recite again.
+in it and what was heard, to listen to or to recite again. Every ayah you recited can be played
+back in your own voice, and compared: yours, then the reciter's. The last 20 recitals are kept,
+to open again or delete; turn **Keep my voice** off, and none is.
 
 **Practise without the microphone** hides the same ayahs and leaves the checking to you: say
 them, and show each word when you need it. It needs no download, and works in the extension too.
 
 Pause between ayahs as you normally would: each pause sends what you just recited to be
 checked. The first time, the app downloads the recitation model once: 167 MB, and 88 MB more on an iPhone 11 or its like. After that
-it runs offline, and your voice is never kept or sent anywhere. It checks the words
+it runs offline, and your voice stays on your device (about 2 MB a minute, left out of the phone's cloud backup) and is never sent anywhere. It checks the words
 only, not tajweed or harakat. The isti'adha and basmala before you start are ignored.
 
 Type in the search box to search the

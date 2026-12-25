@@ -36,8 +36,11 @@ export interface ReciteBridge {
   model(): Promise<{ ready: boolean; size: number }>
   /** Downloads the model once, telling how far it has got. */
   download(onProgress: (bytes: number, total: number) => void): Promise<void>
-  /** Opens the mic and starts hearing. */
-  start(): Promise<void>
+  /**
+   * Opens the mic and starts hearing. To `keep` its sound, a new recording is begun, or
+   * the one named gone on with: gives back its name, if it is kept.
+   */
+  start(keep?: boolean, into?: string): Promise<string | null | void>
   /** Closes the mic; what was said last is still heard, then `onEnded`. */
   stop(): Promise<void>
   /**
@@ -49,7 +52,7 @@ export interface ReciteBridge {
    * A stretch of the recital as the model wrote it, ended by a pause; a word it was not
    * sure of has "؟" after it. Empty if nothing was made out.
    */
-  onHeard(listener: (text: string) => void): Unlisten
+  onHeard(listener: (text: string, at?: Span) => void): Unlisten
   /**
    * What has been said of the stretch going on, so far, heard every second or two
    * before the pause that ends it. `onHeard` takes its place when that comes.
@@ -59,6 +62,23 @@ export interface ReciteBridge {
   onLevel(listener: (level: number) => void): Unlisten
   /** The last of it has been heard; with what went wrong, if something did. */
   onEnded(listener: (error: string | null) => void): Unlisten
+  /** The recitals whose sound was kept, where it can be. */
+  kept?: KeptRecitals
+}
+
+/** Two moments of a recital's sound, in seconds. */
+export interface Span {
+  from: number
+  to: number
+}
+
+/** The recitals kept on the device, each with how it went, as the reader saved it. */
+export interface KeptRecitals {
+  list(): Promise<{ id: string; review: unknown }[]>
+  save(id: string, review: unknown): Promise<void>
+  remove(id: string): Promise<void>
+  /** The sound between two moments: 16 kHz, one channel, 16 bits. */
+  sound(id: string, span: Span): Promise<ArrayBuffer>
 }
 
 /** A tafsir's passage on an ayah. Some explain several ayahs together. */

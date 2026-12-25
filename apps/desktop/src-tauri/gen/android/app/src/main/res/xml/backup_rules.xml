@@ -3,5 +3,6 @@
 <full-backup-content>
     <exclude domain="root" path="fonts" />
     <exclude domain="root" path="models" />
+    <exclude domain="root" path="recitals" />
     <exclude domain="root" path="app_webview" />
 </full-backup-content>

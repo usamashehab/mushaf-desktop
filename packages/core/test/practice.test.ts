@@ -17,8 +17,7 @@ import {
   toGoOver,
   type PackLayout,
   type QuranMeta,
-  type SearchText,
-} from '../src/index.ts'
+  type SearchText, followStretch, NOT_FOLLOWING, recitalOf } from '../src/index.ts'
 
 import layoutJson from '../../../data/packs/qcf-v2/layout.json' with { type: 'json' }
 import metaJson from '../../../data/quran-meta.json' with { type: 'json' }
@@ -112,20 +111,23 @@ describe('coming to the end', () => {
   const index = reciteIndex(searchJson as SearchText, layout)
   const tokens = (surah: number, from: number, to: number) => index.words({ surah, ayah: from }, { surah, ayah: to }).map(word => word.token)
 
-  test('is reciting up to it, a slip on the way or not', () => {
-    expect(isComplete(gradeRecital(expected, expected))).toBe(true)
-    expect(isComplete(gradeRecital(expected, expected.filter((_, i) => i !== expected.length - 4)))).toBe(true)
-    expect(isComplete(gradeRecital(expected, expected.slice(0, -1)))).toBe(false)
+  const after = (text: string[], ...stretches: string[][]) =>
+    isComplete(recitalOf(stretches.reduce((following, one) => followStretch(following, one.join(' '), text), NOT_FOLLOWING), text))
+
+  test('is reciting up to it, with nothing left out', () => {
+    expect(after(expected, expected)).toBe(true)
+    expect(after(expected, expected.slice(0, -1))).toBe(false)
+    const at = expected.length - 4
+    const without = expected.filter((_, i) => i !== at)
+    expect(after(expected, without)).toBe(false)
+    expect(after(expected, without, expected.slice(at))).toBe(true)
   })
 
   test('is not saying its words early, as in a refrain', () => {
-    const refrain = tokens(55, 13, 13)
-    expect(isComplete(gradeRecital(tokens(55, 1, 13), [...tokens(55, 1, 10), ...refrain]))).toBe(false)
-    expect(isComplete(gradeRecital(tokens(77, 1, 15), [...tokens(77, 1, 12), ...tokens(77, 15, 15)]))).toBe(false)
-    // An ayah forgotten on the way does not keep it going for ever.
-    expect(isComplete(gradeRecital(tokens(67, 1, 12), [...tokens(67, 1, 2), ...tokens(67, 4, 12)]))).toBe(true)
-    // Ash-Shu'ara's is two ayahs long.
-    expect(isComplete(gradeRecital(tokens(26, 60, 68), [...tokens(26, 60, 64), ...tokens(26, 67, 68)]))).toBe(false)
+    expect(after(tokens(55, 1, 13), [...tokens(55, 1, 10), ...tokens(55, 13, 13)])).toBe(false)
+    expect(after(tokens(77, 1, 15), [...tokens(77, 1, 12), ...tokens(77, 15, 15)])).toBe(false)
+    expect(after(tokens(67, 1, 12), [...tokens(67, 1, 2), ...tokens(67, 4, 12)])).toBe(false)
+    expect(after(tokens(26, 60, 68), [...tokens(26, 60, 64), ...tokens(26, 67, 68)])).toBe(false)
   })
 
   test('a range of a few words ends as it should', () => {

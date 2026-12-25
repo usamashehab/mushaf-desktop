@@ -2149,21 +2149,23 @@
   background: color-mix(in srgb, var(--mark-help) 14%, transparent);
 }
 
-/* Another text heard in its place: the word to say, shown as a hint. */
-.mushaf-word.is-recite-hint {
-  background: color-mix(in srgb, var(--mark-help) 20%, transparent);
-  box-shadow: inset 0 0 0 0.07em var(--mark-help);
-  animation: recite-hint 1.6s ease-in-out infinite alternate;
+/* Missed, and waited at: hidden still, in red, until it is said. */
+.mushaf-word.is-recite-held {
+  color: transparent;
+  background: color-mix(in srgb, var(--mark-wrong) 22%, transparent);
+  box-shadow: inset 0 0 0 0.08em var(--mark-wrong);
+  cursor: pointer;
+  animation: recite-held 900ms ease-in-out 3 alternate;
 }
 
-@keyframes recite-hint {
+@keyframes recite-held {
   from {
-    background: color-mix(in srgb, var(--mark-help) 6%, transparent);
+    background: color-mix(in srgb, var(--mark-wrong) 50%, transparent);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mushaf-word.is-recite-hint {
+  .mushaf-word.is-recite-held {
     animation: none;
   }
 }

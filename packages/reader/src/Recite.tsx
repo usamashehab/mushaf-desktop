@@ -13,6 +13,7 @@ import {
   followStretch,
   isComplete,
   nextToShow,
+  NO_HEARING,
   NOT_FOLLOWING,
   notInText,
   outcomesOf,
@@ -36,6 +37,7 @@ import { Eye, Lightbulb, Mic, MicOff, Square } from 'lucide-react'
 import { useReader } from './context.tsx'
 import type { ReaderData, ReciteBridge } from './platform.ts'
 import { nudge, wakeSound } from './sound.ts'
+import { takesWith, toKept, type Takes } from './takes.ts'
 
 // The least time between two alerts, so a run of mistakes sounds once.
 const ALERT_EVERY = 2000
@@ -44,14 +46,14 @@ const CLOSING = 5000
 
 export type RecitePhase = 'off' | 'starting' | 'listening' | 'finishing' | 'done'
 
-/** How a word on the page shows while reciting: hidden until reached or asked for, then graded. */
+/** How a word on the page shows while reciting: hidden until reached or asked for, then graded; `held`, hidden still, where one was missed. */
 export interface WordMark {
-  mark: 'hidden' | 'hint' | 'shown' | WordGrade
+  mark: 'hidden' | 'held' | 'shown' | WordGrade
   /** For a wrong word, what was heard instead. */
   heard?: string | undefined
   /** The hidden word the reciter has come to. */
   isNext?: boolean
-  /** Shown before it was recited, on asking or as a hint: not remembered, however it was then said. */
+  /** Shown before it was recited, on asking: not remembered, however it was then said. */
   isHelped?: boolean
 }
 
@@ -77,6 +79,9 @@ export interface Review {
   isComplete: boolean
   /** By ayah, what is left to go over in it since it was recited again; nothing, once it was right. */
   retries: ReadonlyMap<number, PracticedWord[]>
+  /** The recital's sound, if it was kept, and where in it each ayah is, as it was last recited. */
+  recording: string | undefined
+  takes: Takes
 }
 
 const NONE: ReadonlySet<string> = new Set()
@@ -87,10 +92,12 @@ interface ReciteOptions {
   isAlerting: boolean
   /** Each ayah's first word shows from the start. */
   showFirstWords: boolean
+  /** Its sound is kept on the device, to listen to again. */
+  isKept: boolean
 }
 
 /** A recital of some ayahs: the mic heard through `bridge`, graded against the Mushaf as it goes. */
-export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { isAlerting, showFirstWords }: ReciteOptions) {
+export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { isAlerting, showFirstWords, isKept }: ReciteOptions) {
   const [phase, setPhase] = useState<RecitePhase>('off')
   const phaseRef = useRef(phase)
   const go = useCallback((next: RecitePhase) => {
@@ -111,13 +118,15 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   const [model, setModel] = useState<ModelState>()
   const [error, setError] = useState<string>()
   const [review, setReview] = useState<Review>()
+  const reviewRef = useRef(review)
+  reviewRef.current = review
   // Without the mic: the reciter checks themself, showing each word as they come to it.
   const [isQuiet, setIsQuiet] = useState(false)
   // An ayah of the review recited again: how it goes is added to the review, not a new one.
   const isRetry = useRef(false)
   const [isRetrying, setIsRetrying] = useState(false)
-  // The mistakes alerted already, by word; how many alerts so far, and when the last was.
-  const alerted = useRef(new Set<number>())
+  // How many mistakes were alerted already; how many alerts so far, and when the last was.
+  const told = useRef(0)
   const [alerts, setAlerts] = useState(0)
   const lastAlert = useRef(0)
   // How many careful hearings there have been.
@@ -131,12 +140,26 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   const expected = useMemo(() => words.map(word => word.token), [words])
   const expectedRef = useRef(expected)
   expectedRef.current = expected
-  const recital: Recital | undefined = useMemo(
-    () => (range && index ? recitalOf(following, expected) : undefined),
-    [range, index, following, expected],
-  )
   // An ayah recited again is to be said with no help: its first word is not given.
   const given = useMemo(() => (showFirstWords && !isRetrying ? firstWords(words) : NONE), [showFirstWords, isRetrying, words])
+  // A word in sight need not be said to go on.
+  const isFree = useCallback(
+    (i: number) => {
+      const key = printedKey(words[i] as ReciteWord)
+
+      return shown.has(key) || given.has(key)
+    },
+    [words, shown, given],
+  )
+  const recital: Recital | undefined = useMemo(
+    () => (range && index ? recitalOf(following, expected, isFree) : undefined),
+    [range, index, following, expected, isFree],
+  )
+  // The same as last drawn, for the mic's events.
+  const text = useRef({ words, isFree })
+  text.current = { words, isFree }
+  const recording = useRef<string>(undefined)
+  const takes = useRef<Takes>(new Map())
 
   const keep = useCallback((next: Following) => {
     followingRef.current = next
@@ -186,19 +209,27 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     // What the mic of a recital given up still says is not the next one's.
     const isHeard = () => !quiet.current && (phaseRef.current === 'listening' || phaseRef.current === 'finishing')
     const stops = [
-      bridge.onHeard(text => {
+      bridge.onHeard((said, at) => {
         if (!isHeard()) {
           return
+        }
+        const { words, isFree } = text.current
+        const before = followingRef.current
+        const after = followStretch(before, said, expectedRef.current, isFree)
+        const recital = recitalOf(after, expectedRef.current, isFree)
+        if (at && recording.current !== undefined) {
+          const came = recitalOf({ ...before, hearing: NO_HEARING }, expectedRef.current, isFree).reached
+          takes.current = takesWith(takes.current, words, said, at, came, recital.reached)
         }
         // The careful hearing stands: what an earlier one had, and it has not, is not kept.
         heardRight.current = new Set()
         setHearings(count => count + 1)
-        keep(followStretch(followingRef.current, text, expectedRef.current))
-        if (isComplete(recitalOf(followingRef.current, expectedRef.current))) {
+        keep(after)
+        if (isComplete(recital)) {
           stop()
         }
       }),
-      ...(bridge.onHearing ? [bridge.onHearing(text => isHeard() && keep(followSoFar(followingRef.current, text, expectedRef.current)))] : []),
+      ...(bridge.onHearing ? [bridge.onHearing(said => isHeard() && keep(followSoFar(followingRef.current, said, expectedRef.current)))] : []),
       bridge.onLevel(setLevel),
       bridge.onEnded(failure => {
         setLevel(0)
@@ -213,7 +244,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         if (!isHeard()) {
           return
         }
-        keep(followEnd(followingRef.current))
+        keep(followEnd(followingRef.current, expectedRef.current, text.current.isFree))
         if (failure) {
           setError(failure)
         }
@@ -249,7 +280,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
 
   // Each recital's own number: what an earlier one was waiting for is not this one's.
   const attempt = useRef(0)
-  const opening = useRef<Promise<void>>(Promise.resolve())
+  const opening = useRef<Promise<unknown>>(Promise.resolve())
   const begin = useCallback(
     async (next: AyahRange, { isRetry: retry = false, isQuiet: isAlone = false } = {}) => {
       if ((!bridge && !isAlone) || !index || isBusy(phaseRef.current)) {
@@ -267,8 +298,13 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       setRange(next)
       setShown(NONE)
       heardRight.current = new Set()
-      alerted.current = new Set()
+      told.current = 0
       setAlerts(0)
+      // An ayah recited again goes on in the recital's own recording, if it has one.
+      const into = retry ? reviewRef.current?.recording : undefined
+      const isToKeep = retry ? into !== undefined : isKept
+      recording.current = undefined
+      takes.current = new Map()
       keep(NOT_FOLLOWING)
       setError(undefined)
       if (!bridge || isAlone) {
@@ -283,16 +319,17 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         return
       }
       endedEarly.current = undefined
-      const opened = bridge.start()
+      const opened = bridge.start(isToKeep, into)
       opening.current = opened.catch(() => {})
       try {
-        await opened
+        const id = await opened
         const ended = endedEarly.current as { failure: string | null } | undefined
         if (ended) {
           throw ended.failure ?? 'the microphone closed'
         }
         // Closed while the mic was opening: it is not wanted any more.
         if (mine === attempt.current) {
+          recording.current = id ?? undefined
           go('listening')
         } else {
           closeMic()
@@ -304,7 +341,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         }
       }
     },
-    [bridge, index, keep, go, closeMic],
+    [bridge, index, keep, go, closeMic, isKept],
   )
   const start = useCallback(
     (next: AyahRange, isAlone = false) => {
@@ -353,9 +390,14 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     [bridge],
   )
 
+  // Whether the review is of a recital kept before, not of one just over.
+  const isOpened = useRef(false)
   // Over: how it went, or how the ayah recited again did.
   useEffect(() => {
-    if (phase !== 'done' || !recital || !range) {
+    // One opened from those kept has its review already.
+    if (phase !== 'done' || !recital || !range || isOpened.current) {
+      isOpened.current = false
+
       return
     }
     const extras = recital.extras.map(run => run.words.join(' '))
@@ -378,7 +420,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
             retries.set(range.from, left)
           }
 
-          return { ...before, retries }
+          return { ...before, retries, takes: new Map([...before.takes, ...takes.current]) }
         })
       }
 
@@ -393,23 +435,37 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       extras,
       isComplete: isComplete(recital) && !error,
       retries: new Map(),
+      recording: takes.current.size > 0 ? recording.current : undefined,
+      takes: takes.current,
     })
     // The recital is whole once the phase is `done`; nothing after changes it.
   }, [phase])
 
-  const isLive = phase === 'listening' || phase === 'finishing'
-  // Another text heard in place of the next words: the word the reciter should say there,
-  // the ayah's first if they strayed at its start, is shown as a hint until they say it.
-  const lastStray = recital ? notInText(recital).at(-1) : undefined
-  const hintAt = recital && isLive && lastStray && lastStray.at >= recital.reached && recital.grades[lastStray.at] === undefined ? lastStray.at : undefined
-  const show = useCallback((keys: string[]) => setShown(before => (keys.every(key => before.has(key)) ? before : new Set([...before, ...keys]))), [])
+  // Kept beside its sound, and again as its ayahs are recited again.
   useEffect(() => {
-    const word = hintAt === undefined ? undefined : words[hintAt]
-    if (word) {
-      show([printedKey(word)])
+    if (review?.recording !== undefined) {
+      bridge?.kept?.save(review.recording, toKept(review)).catch(() => {})
     }
-  }, [hintAt, words, show])
+  }, [review, bridge])
+  /** Goes over a recital kept before. */
+  const reopen = useCallback(
+    (kept: Review) => {
+      if (!isBusy(phaseRef.current)) {
+        isOpened.current = true
+        setRange(kept.range)
+        setIsQuiet(false)
+        keep(NOT_FOLLOWING)
+        setShown(NONE)
+        setError(undefined)
+        setReview(kept)
+        go('done')
+      }
+    },
+    [go, keep],
+  )
 
+  const isLive = phase === 'listening' || phase === 'finishing'
+  const show = useCallback((keys: string[]) => setShown(before => (keys.every(key => before.has(key)) ? before : new Set([...before, ...keys]))), [])
   // What the reciter asks for goes only to the page and the counts, never to what was heard.
   // Asked for while the mic is still opening too: a reciter stuck at the start need not wait.
   const canAsk = phase === 'listening' || phase === 'starting'
@@ -428,23 +484,15 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     }
   }, [nextAt, words, given, show])
 
-  // A mistake not heard before, while listening: a word wrong or left out, an ayah
-  // forgotten, or another said in its place. Each sounds once, quietly.
+  const heldAt = isLive ? recital?.heldAt : undefined
+  // A mistake while listening: the reciter stopped at a word missed, going on without it, or
+  // other words said on the way. Each sounds once, quietly.
+  const mistakesSoFar = following.stops + (recital ? notInText(recital).length : 0)
   useEffect(() => {
-    if (!recital || !isLive) {
+    if (!isLive || mistakesSoFar <= told.current) {
       return
     }
-    const isMistake = (grade: WordGrade | undefined, i: number) =>
-      grade === 'wrong' || (grade === 'missed' && !shown.has(printedKey(words[i] as ReciteWord)))
-    const fresh = recital.grades.flatMap((grade, i) => (isMistake(grade, i) && !alerted.current.has(i) ? [i] : []))
-    const isNewHint = hintAt !== undefined && !alerted.current.has(hintAt)
-    if (fresh.length === 0 && !isNewHint) {
-      return
-    }
-    fresh.forEach(i => alerted.current.add(i))
-    if (hintAt !== undefined) {
-      alerted.current.add(hintAt)
-    }
+    told.current = mistakesSoFar
     const now = Date.now()
     if (now - lastAlert.current < ALERT_EVERY) {
       return
@@ -458,7 +506,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         nudge()
       }
     }
-  }, [recital, words, shown, hintAt, isLive, isAlerting, bridge])
+  }, [mistakesSoFar, isLive, isAlerting, bridge])
 
   const marks = useMemo(() => {
     const marks = new Map<string, WordMark>()
@@ -500,17 +548,19 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       const at = graded.get(key)
       // Practising alone, every word is one shown: none is marked for it.
       const isHelped = shown.has(key) && !isQuiet
-      if (at) {
+      if (i === heldAt) {
+        marks.set(key, { mark: 'held', isHelped: false })
+      } else if (marks.get(key)?.mark === 'held') {
+        // One word of two printed as one: waited at as a whole.
+      } else if (at) {
         marks.set(key, { mark: isHelped && at.grade === 'missed' ? 'shown' : at.grade, heard: recital.heardAs[at.index], isHelped })
-      } else if (i === hintAt) {
-        marks.set(key, { mark: 'hint', isHelped: true })
       } else if (!marks.has(key)) {
         marks.set(key, { mark: isQuiet && shown.has(key) ? 'ok' : shown.has(key) || given.has(key) ? 'shown' : 'hidden', isHelped, isNext: key === nextKey })
       }
     })
 
     return marks
-  }, [recital, words, phase, hintAt, shown, given, review, isQuiet, nextAt])
+  }, [recital, words, phase, heldAt, shown, given, review, isQuiet, nextAt])
 
   // A word that showed while its stretch was still being heard, and at the pause turned out
   // not to have been said, has been read all the same: it stays, as a word shown.
@@ -522,13 +572,13 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       return
     }
     for (const [key, { mark }] of marks) {
-      if (mark !== 'hidden') {
+      if (mark !== 'hidden' && mark !== 'held') {
         seen.current.add(key)
       }
     }
   }, [marks, isLive])
   useEffect(() => {
-    const again = [...marks].flatMap(([key, { mark }]) => (mark === 'hidden' && seen.current.has(key) ? [key] : []))
+    const again = [...marks].flatMap(([key, { mark }]) => ((mark === 'hidden' || mark === 'held') && seen.current.has(key) ? [key] : []))
     if (again.length > 0) {
       show(again)
     }
@@ -552,12 +602,15 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     counts,
     strays: recital ? notInText(recital).length : 0,
     at: words[reachedAt],
-    hint: hintAt === undefined ? undefined : words[hintAt],
+    /** Stopped at a word missed, until it is said or shown. */
+    isHeld: heldAt !== undefined,
     review,
     checkModel,
     download,
     start,
     retry,
+    reopen,
+    kept: bridge?.kept,
     stop,
     close: giveUp,
     cancel,
@@ -575,7 +628,7 @@ export type ReciteSession = ReturnType<typeof useRecite>
 /** While reciting: where the reciter has got to, how it is going, the help to ask for, and finish. */
 export function ReciteDock({ recite }: { recite: ReciteSession }) {
   const { t, n, surahName } = useReader()
-  const { phase, range, recital, counts, hint, at, isQuiet, hasNext } = recite
+  const { phase, range, recital, counts, at, isQuiet, hasNext, isHeld } = recite
   if (!recite.isBusy || !range) {
     return null
   }
@@ -583,7 +636,7 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
   const mistakes = counts.wrong + counts.missed + recite.strays
   // The mic open and nothing heard yet: the moment to begin, said plainly, as words said
   // before it are not heard.
-  const isReady = isListening && (recital?.reached ?? 0) === 0 && !hint
+  const isReady = isListening && (recital?.reached ?? 0) === 0 && !isHeld
   const surah = surahName(range.surah)
   const title =
     phase === 'starting'
@@ -598,7 +651,7 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
     <div className="dock is-reciting" role="region" aria-label={t.recite}>
       {recite.alerts > 0 ? <span key={recite.alerts} className="recite-flash" aria-hidden="true" /> : null}
       <span className="sr-only" role="status">
-        {title} {hint || isQuiet ? '' : mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}
+        {title} {isHeld ? t.reciteHeld : isQuiet ? '' : mistakes > 0 ? t.reciteMistakes(n(mistakes)) : t.reciteNoMistakes}
       </span>
       <div className="dock-status">
         <span className={`recite-mic${isListening ? ' is-live' : ''}${isReady ? ' is-ready' : ''}`} style={{ ['--level' as string]: recite.level }} aria-hidden="true">
@@ -607,8 +660,8 @@ export function ReciteDock({ recite }: { recite: ReciteSession }) {
         </span>
         <span className="dock-text">
           <strong>{title}</strong>
-          {hint ? (
-            <span className="recite-hint">{hint.position === 1 ? t.reciteAyahBegins(hint.token) : t.reciteNextWord(hint.token)}</span>
+          {isHeld ? (
+            <span className="recite-hint">{t.reciteHeld}</span>
           ) : isQuiet ? (
             <span>{hasNext ? t.quietHint : t.quietOver}</span>
           ) : (

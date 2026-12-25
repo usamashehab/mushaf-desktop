@@ -32,6 +32,8 @@ export interface Recital {
    * phrase said again.
    */
   extras: { at: number; words: string[] }[]
+  /** The word the recital waits at: missed, or said wrong, and not yet said since. */
+  heldAt?: number | undefined
 }
 
 // The vocative written apart in the standard spelling and joined in the Mushaf's:
@@ -337,11 +339,37 @@ const groups = (tokens: string[]) =>
  * heard counts as extra rather than as a mistake, until what follows settles it.
  */
 export function gradeRecital(expected: string[], heard: string[]): Recital {
-  const { places: _, ...recital } = align(expected, heard, false)
+  const { tail: _, ...recital } = grade(expected, heard)
+
+  return recital
+}
+
+/** The same, with the words heard after the last that has a place in the text. */
+function grade(expected: string[], heard: string[], isFree: IsFree = NONE_FREE): Recital & { tail: string[] } {
+  const { places, ...recital } = align(expected, heard, false)
+  const tail = heard.slice(places.findLastIndex(place => place >= 0) + 1)
   const graded = saidElsewhere(expected, recital)
   const grades = [...graded.grades]
   const heardAs = [...graded.heardAs]
   let { extras, extra } = graded
+  // Words said that both begin what was left out and come after it are its first ones: of two
+  // ayahs that begin "الذي خلق", with the first left out from there on, it is what follows that was missed.
+  for (let j = 0; j < graded.reached; j++) {
+    if (grades[j] !== 'missed') {
+      continue
+    }
+    let next = j
+    while (grades[next] === 'missed') {
+      next++
+    }
+    // Not those shown to the reciter: passed over, they were not said.
+    if (grades[next] === 'ok' && expected[next] === expected[j] && !isFree(j)) {
+      grades[j] = 'ok'
+      grades[next] = 'missed'
+    } else {
+      j = next
+    }
+  }
   grades.forEach((grade, j) => {
     const said = heardAs[j]
     if (grade !== 'wrong' || said === undefined) {
@@ -360,7 +388,7 @@ export function gradeRecital(expected: string[], heard: string[]): Recital {
     }
   })
 
-  return { ...graded, grades, heardAs, extras, extra }
+  return { ...graded, grades, heardAs, extras, extra, tail }
 }
 
 // How alike a word heard must sound to the text's, at the least, to be as likely the
@@ -1032,15 +1060,41 @@ export function afterLast(last: string[], next: string[]): string[] {
 
 /** A recital as it is followed: the stretches heard, each ended by a pause, and the one being heard. */
 export interface Following {
+  /** The stretches heard since the word at `from`. */
   heard: string[][]
   hearing: Hearing
   /** Whether the stretch being heard was cut from the last without a pause, and so begins with the end of it. */
   isCut: boolean
   /** All that was heard of the last stretch, though none of it may be the recital's. */
   last: string[]
+  /** The word last waited at, or the first of all: what is before it is graded, and stays so. */
+  from: number
+  kept: Pick<Recital, 'grades' | 'heardAs' | 'extras' | 'extra'>
+  /** The mistakes waited at, by word: each stays one, though the word was said right after. */
+  slips: ReadonlyMap<number, { grade: WordGrade; heardAs: string | undefined }>
+  /** Words the careful hearing left out, that a quicker one had heard: not clear, but no mistake. */
+  passed: ReadonlySet<number>
+  isHeld: boolean
+  /** How many times the reciter was stopped, or said something else where they were. */
+  stops: number
 }
 
-export const NOT_FOLLOWING: Following = { heard: [], hearing: NO_HEARING, isCut: false, last: [] }
+export const NOT_FOLLOWING: Following = {
+  heard: [],
+  hearing: NO_HEARING,
+  isCut: false,
+  last: [],
+  from: 0,
+  kept: { grades: [], heardAs: [], extras: [], extra: 0 },
+  slips: new Map(),
+  passed: new Set(),
+  isHeld: false,
+  stops: 0,
+}
+
+/** Whether a word may be left unsaid: one shown to the reciter, who need not say it to go on. */
+export type IsFree = (index: number) => boolean
+const NONE_FREE: IsFree = () => false
 
 // Before a stretch heard that was cut from the one before it without a pause.
 const CUT = '…'
@@ -1048,11 +1102,139 @@ const CUT = '…'
 /** What a stretch adds to the one before it: all of it, after a pause, though it may begin with the same word. */
 const added = (following: Following, words: string[], isCut: boolean) => (isCut ? afterLast(following.last, words) : words)
 
+// The text from a word on, the same array each time: what is settled of a recital is kept by it.
+const rests = new WeakMap<string[], { from: number; rest: string[] }>()
+const restOf = (expected: string[], from: number) => {
+  if (from === 0) {
+    return expected
+  }
+  const known = rests.get(expected)
+  if (known?.from === from) {
+    return known.rest
+  }
+  const rest = expected.slice(from)
+  rests.set(expected, { from, rest })
+
+  return rest
+}
+
+// How far back of the word waited at a reciter may go to take a run at it.
+const RUN_UP = 60
+
+/**
+ * Words heard since the recital stopped at a word, without those the reciter went back to,
+ * to come to it from: the ayah begun again.
+ */
+function withoutRunUp(words: string[], expected: string[], from: number): string[] {
+  const start = Math.max(0, from - RUN_UP)
+  const text = expected.slice(start, from + words.length + GROUP)
+  let left = words
+  while (from > 0 && left.length > 0) {
+    // What fits as it is may have words the text before it has too.
+    if (left.every((word, i) => isAlike(plain(word), expected[from + i] ?? ''))) {
+      break
+    }
+    const { places } = align(text, left, true)
+    const last = places.findLastIndex(place => place >= 0 && place < from - start)
+    // A word or two alike among others is no run at it, nor is one alone, but the one just before.
+    const before = places.slice(0, last + 1).filter(place => place >= 0).length
+    const isRun = last === 0 ? places[0] === from - start - 1 : before >= 2 && before * 3 >= (last + 1) * 2
+    if (!isRun) {
+      break
+    }
+    left = left.slice(last + 1)
+  }
+
+  return left
+}
+
+/** How words heard since `following.from` compare with the text from there. */
+const gradeFrom = (following: Following, expected: string[], words: string[], isFree: IsFree = NONE_FREE) => {
+  const rest = restOf(expected, following.from)
+
+  // The basmala may be the text's own, gone back to: looked for first as that.
+  const left = withoutRunUp(words, expected, following.from)
+
+  return grade(rest, left === words ? withoutRunUp(withoutFormulas(words, rest), expected, following.from) : left, i => isFree(following.from + i))
+}
+
 /** The words to recite, from where the stretches heard so far have got to. */
 const textOf = (following: Following, expected: string[]): TextHeard => ({
   expected,
-  from: gradeRecital(expected, withoutFormulas(following.heard.flat(), expected)).reached,
+  from: following.from + gradeFrom(following, expected, following.heard.flat()).reached,
 })
+
+/** Whether a word was said, if not clearly. */
+const isSaid = (grade: WordGrade | undefined) => grade === 'ok' || grade === 'unclear'
+
+/**
+ * The recital stopped at the first word left out or said wrong, or where another text was
+ * said: nothing said past it counts, and it goes on once that word is said.
+ */
+function heldBack(following: Following, expected: string[], isFree: IsFree): Following {
+  const { from, slips, passed, isHeld, stops } = following
+  const part = gradeFrom(following, expected, following.heard.flat(), isFree)
+  const isMistake = (grade: WordGrade | undefined, i: number) =>
+    i < part.reached && !isSaid(grade) && !isFree(from + i) && !(grade === 'missed' && passed.has(from + i))
+  const slip = part.grades.findIndex(isMistake)
+  const stray = notInText(part).find(run => run.at >= part.reached)
+  // Words from further on in the text are not another text: what is before them was left out.
+  const ahead = slip < 0 && isFromAhead(part.tail, expected, from + part.reached)
+  if (slip < 0 && !stray && !ahead) {
+    // Waited at still, what was said so far is forgotten: only what comes next can be the word.
+    return part.reached > 0 ? { ...following, isHeld: false } : isHeld ? { ...following, heard: [] } : following
+  }
+  const at = slip < 0 ? part.reached : slip
+  const stopped = { ...following, heard: [], isHeld: true, stops: stops + 1 }
+  if (isHeld && at === 0) {
+    return stopped
+  }
+  const isAhead = ahead || (stray !== undefined && isFromAhead(stray.words, expected, from + at))
+  const mistake =
+    slip >= 0 ? { grade: part.grades[slip] ?? 'missed', heardAs: part.heardAs[slip] } : isAhead ? { grade: 'missed' as const, heardAs: undefined } : undefined
+  const extras = part.extras.filter(run => run.at <= at && !(isAhead && run === stray)).map(run => ({ ...run, at: from + run.at }))
+  const { kept } = following
+
+  return {
+    ...stopped,
+    from: from + at,
+    kept: {
+      grades: [...kept.grades, ...part.grades.slice(0, at).map((grade, i) => (grade === 'missed' && passed.has(from + i) ? 'unclear' : grade))],
+      heardAs: [...kept.heardAs, ...part.heardAs.slice(0, at)],
+      extras: [...kept.extras, ...extras],
+      extra: kept.extra + extras.reduce((sum, run) => sum + run.words.length, 0),
+    },
+    slips: mistake && !slips.has(from + at) ? new Map([...slips, [from + at, mistake]]) : slips,
+    // Not what was heard past it.
+    passed: new Set([...passed].filter(one => one < from + at)),
+  }
+}
+
+// How far on in the text to look for words said in place of the next; and for one or two, that
+// say less, how far on, and how far back they must not be.
+const RUN_AHEAD = 200
+const JUST_AHEAD = 12
+const JUST_BEFORE = 8
+
+/** Whether words are those of the text further on than `at`, and not of what is before it, said again. */
+function isFromAhead(words: string[], expected: string[], at: number): boolean {
+  if (words.length < 3) {
+    const [first, second] = words as [string | undefined, string?]
+    const near = expected.slice(at + 1, at + JUST_AHEAD)
+
+    return (
+      first !== undefined &&
+      first.length >= 3 &&
+      !words.some(isUnsure) &&
+      near.some((word, i) => word === first && (second === undefined || near[i + 1] === second)) &&
+      !expected.slice(Math.max(0, at - JUST_BEFORE), at).includes(first)
+    )
+  }
+  const said = words.map(plain)
+  const ahead = inStretch(said, expected.slice(at, at + RUN_AHEAD))
+
+  return ahead * 3 >= said.length * 2 && ahead > inStretch(said, expected.slice(Math.max(0, at - RUN_UP), at))
+}
 
 /** What the model wrote, as words: none, if it is its word for noise. */
 const wordsOf = (text: string, expected: string[]) => {
@@ -1107,7 +1289,7 @@ const ONE_WORD_AYAHS = new Set(
  * a word said aside, or the model making a word of a noise, not the recital. Not one that
  * is an ayah, plainly heard: that is another ayah said in place of this.
  */
-function isStray(words: string[], heard: string[][], expected: string[]): boolean {
+function isStray(words: string[], following: Following, expected: string[]): boolean {
   const said = new Set(words.map(plain))
   if (words.length === 0 || words.length > 2 || said.size !== 1) {
     return false
@@ -1116,7 +1298,7 @@ function isStray(words: string[], heard: string[][], expected: string[]): boolea
   if (ONE_WORD_AYAHS.has(word) && !words.some(isUnsure)) {
     return false
   }
-  const at = gradeRecital(expected, withoutFormulas(heard.flat(), expected)).reached
+  const at = textOf(following, expected).from
   const near = expected.slice(Math.max(0, at - 5), at + 8)
 
   return !near.some(token => isAlike(word, token) || soundsLike(word, token) >= 0.5)
@@ -1126,33 +1308,42 @@ function isStray(words: string[], heard: string[][], expected: string[]): boolea
  * A stretch heard carefully at its pause: with the start the model may have dropped, from
  * what was settled before the pause, and without what the last stretch heard too.
  */
-export function followStretch(following: Following, text: string, expected: string[]): Following {
+export function followStretch(following: Following, text: string, expected: string[], isFree: IsFree = NONE_FREE): Following {
   const careful = wordsOf(text, expected)
   const heard = beyond(careful, following.hearing.last)
   const all = withStart(following.hearing.settled, heard, textOf(following, expected))
   const found = added(following, all, text.startsWith(CUT))
-  const stretch = isStray(found, following.heard, expected) ? [] : found
+  const stretch = isStray(found, following, expected) ? [] : found
+  const next = { ...following, heard: stretch.length > 0 ? [...following.heard, stretch] : following.heard, hearing: NO_HEARING, isCut: false, last: all }
+  // What the last hearing before the pause had of the stretch, and the careful one has not.
+  const quick = gradeFrom(following, expected, [...following.heard.flat(), ...added(following, following.hearing.last, following.isCut)], isFree).grades
+  const gap = quick.findIndex(grade => !isSaid(grade))
+  const passed = quick.slice(0, gap < 0 ? undefined : gap).flatMap((grade, i) => (grade === 'ok' ? [following.from + i] : []))
 
-  return { heard: stretch.length > 0 ? [...following.heard, stretch] : following.heard, hearing: NO_HEARING, isCut: false, last: all }
+  return heldBack({ ...next, passed: new Set([...following.passed, ...passed]) }, expected, isFree)
 }
 
 /** The reciter has stopped: what was settled of the stretch going on stands. */
-export const followEnd = (following: Following): Following => ({
-  heard: following.hearing.settled.length > 0 ? [...following.heard, added(following, following.hearing.settled, following.isCut)] : following.heard,
-  hearing: NO_HEARING,
-  isCut: false,
-  last: [],
-})
+export const followEnd = (following: Following, expected: string[], isFree: IsFree = NONE_FREE): Following =>
+  heldBack(
+    {
+      ...following,
+      heard: following.hearing.settled.length > 0 ? [...following.heard, added(following, following.hearing.settled, following.isCut)] : following.heard,
+      hearing: NO_HEARING,
+      isCut: false,
+      last: [],
+    },
+    expected,
+    isFree,
+  )
 
 /**
  * How the recital followed so far compares with the text. Of the stretch going on, only
- * the words heard right show yet: the model hears it again at its pause, more carefully,
- * before a word of it is called a mistake.
+ * the words said show yet, one after another: the model hears it again at its pause, more
+ * carefully, before a word of it is called a mistake. Past a word not said, none shows.
  */
-export function recitalOf(following: Following, expected: string[]): Recital {
-  const stretches = withoutFormulas(following.heard.flat(), expected)
-  // All of the last hearing: its last word, if cut off mid-way, is not heard right, and so
-  // does not show until the pause.
+export function recitalOf(following: Following, expected: string[], isFree: IsFree = NONE_FREE): Recital {
+  const { from, kept, slips, passed, isHeld } = following
   // Its last words, if the model was not sure of them, not yet: from the start of a word,
   // or a breath, it may write the word that comes next in the text, not yet said.
   const last = [...following.hearing.last]
@@ -1160,20 +1351,56 @@ export function recitalOf(following: Following, expected: string[]): Recital {
     last.pop()
   }
   const heard = added(following, last, following.isCut)
-  const soFar = isStray(heard, following.heard, expected) ? [] : heard
-  const all = gradeRecital(expected, withoutFormulas([...following.heard.flat(), ...soFar], expected))
-  if (soFar.length === 0) {
-    return all
+  const soFar = isStray(heard, following, expected) ? [] : heard
+  const before = gradeFrom(following, expected, following.heard.flat(), isFree)
+  const part = soFar.length > 0 ? gradeFrom(following, expected, [...following.heard.flat(), ...soFar], isFree) : before
+  const grades = new Array<WordGrade | undefined>(expected.length).fill(undefined)
+  const heardAs = new Array<string | undefined>(expected.length).fill(undefined)
+  kept.grades.forEach((grade, i) => (grades[i] = grade))
+  kept.heardAs.forEach((said, i) => (heardAs[i] = said))
+  let reached = from
+  for (let i = 0; i < part.reached; i++) {
+    const at = from + i
+    const [grade, said] = [part.grades[i], part.heardAs[i]]
+    const isSure = grade === 'ok' || (grade === 'unclear' && (i < before.reached || isShortened(said ?? '', expected[at] as string)))
+    const isPassed = grade === 'missed' && passed.has(at)
+    if (!isSure && !isFree(at) && !isPassed) {
+      break
+    }
+    grades[at] = isPassed ? 'unclear' : grade
+    heardAs[at] = said
+    reached = at + 1
   }
-  const done = gradeRecital(expected, stretches).reached
-  // Nor one the reciter has gone on past: shown before it is heard, it would be read.
-  // One heard short, or that the model was not sure of, was said, and shows as that.
-  const isSaid = (j: number) => all.grades[j] === 'ok' || (all.grades[j] === 'unclear' && isShortened(all.heardAs[j] ?? '', expected[j] as string))
-  const isPending = (j: number) => j >= done && !isSaid(j)
+  for (const [at, slip] of slips) {
+    grades[at] = slip.grade
+    heardAs[at] = slip.heardAs
+  }
 
   return {
-    ...all,
-    grades: all.grades.map((grade, j) => (isPending(j) ? undefined : grade)),
-    heardAs: all.heardAs.map((said, j) => (isPending(j) ? undefined : said)),
+    grades,
+    heardAs,
+    reached,
+    extra: kept.extra + before.extra,
+    extras: [...kept.extras, ...before.extras.map(run => ({ ...run, at: from + run.at }))],
+    heldAt: isHeld && reached === from && !isFree(from) ? from : undefined,
   }
+}
+
+/**
+ * Where in a stretch, from 0 to 1, each word of the text heard in it was said, by how long
+ * the words are: those the recital had yet to come to, or of the ayah it was in.
+ */
+export function placesIn(text: string, expected: string[], from: number, to: number): { index: number; start: number; end: number }[] {
+  const words = reciteTokens(text)
+  const { places } = align(expected.slice(from, to), words, true)
+  const total = words.reduce((sum, word) => sum + word.length, 0)
+  let at = 0
+
+  return words.flatMap((word, i) => {
+    const start = at / total
+    at += word.length
+    const place = places[i] as number
+
+    return place < 0 ? [] : [{ index: from + place, start, end: at / total }]
+  })
 }

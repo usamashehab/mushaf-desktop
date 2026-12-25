@@ -121,7 +121,7 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, sca
       return
     }
     const words = [...event.currentTarget.querySelectorAll<HTMLElement>('.mushaf-word')]
-      .filter(word => selection.containsNode(word, true) && !word.classList.contains('is-recite-hidden'))
+      .filter(word => selection.containsNode(word, true) && !word.matches('.is-recite-hidden, .is-recite-held'))
       .map(word => word.dataset['text'] ?? '')
     if (words.length > 0) {
       event.clipboardData.setData('text/plain', words.join(' '))
@@ -134,6 +134,7 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, sca
     const key = `${s}:${a}`
     const marked = markedAyahs.get(key)
     const recited = kind === 0 ? markOf?.(s, a, position) : undefined
+    const isHidden = recited?.mark === 'hidden' || recited?.mark === 'held'
     const classes = [
       'mushaf-word',
       kind === 1 ? 'mushaf-end' : '',
@@ -143,7 +144,7 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, sca
       key === heardKey ? 'is-recited' : '',
       key === heardKey && position === heard?.word ? 'is-heard' : '',
       recited ? `is-recite-${recited.mark}` : '',
-      recited?.isHelped && recited.mark !== 'hint' ? 'is-recite-helped' : '',
+      recited?.isHelped ? 'is-recite-helped' : '',
       recited?.isNext && recited.mark === 'hidden' ? 'is-recite-next' : '',
     ]
 
@@ -156,8 +157,8 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, sca
         data-text={text}
         data-color={marked}
         // The glyph's code says nothing aloud, and a hidden word is not to be given away.
-        aria-hidden={recited?.mark === 'hidden' || undefined}
-        aria-label={recited?.mark === 'hidden' ? undefined : text}
+        aria-hidden={isHidden || undefined}
+        aria-label={isHidden ? undefined : text}
         title={recited ? markTitle?.(recited) : undefined}
         onMouseEnter={() => setHover(key)}
         onMouseLeave={() => setHover(undefined)}
