@@ -40,6 +40,9 @@ const LEVEL_EVERY: usize = RATE as usize / 12;
 /// How often what is being said is heard early, before the pause that ends it: three
 /// times in two seconds, so words show soon after they are said.
 const EARLY_EVERY: usize = RATE as usize * 3 / 4;
+/// On a slow device, the least wait from one early hearing to the next, in times what the
+/// last one took: the rest between them keeps a phone from growing hot, and slower yet.
+const REST: f32 = 1.4;
 /// Fewer words a second than this, in a window of `FEW_WORDS_SECONDS` or more, and the
 /// model has likely left out a part of it: it can write only the last ayah of two said
 /// without a pause. A slow reciter says a word a second or more.
@@ -429,7 +432,8 @@ impl Listening {
             for window in windows {
                 told.push(self.stretch(&window, hear)?);
             }
-            self.since_early = 0;
+            // What was said since is heard at once: hearing the stretch held it up already.
+            self.since_early = self.early_every;
         } else if let Some(window) = self.segmenter.hushed() {
             if self.ahead.as_ref().is_none_or(|(ahead, _)| ahead != window) {
                 let window = window.to_vec();
@@ -443,9 +447,9 @@ impl Listening {
                 self.since_early = 0;
                 let started = std::time::Instant::now();
                 told.push(Told::SoFar(Self::told(self.segmenter.is_cut(), hear(so_far, Care::Quick)?)));
-                // On a computer slow enough that hearing takes a good part of the wait, less often.
-                let took = (started.elapsed().as_secs_f32() * RATE as f32) as usize;
-                self.early_every = EARLY_EVERY.max(took * 2);
+                // Where hearing takes a good part of the wait, less often: a phone rests between.
+                let took = started.elapsed().as_secs_f32() * RATE as f32;
+                self.early_every = EARLY_EVERY.max((took * REST) as usize);
             }
         }
         Ok(told)
@@ -714,6 +718,29 @@ mod tests {
     }
 
     #[test]
+    fn what_is_said_after_a_long_stretch_is_cut_is_heard_at_once() {
+        let mut hear = |_: &[f32], _: Care| Ok("كلمة كلمة كلمة كلمة كلمة كلمة كلمة كلمة".to_string());
+        let mut listening = Listening::new();
+        // Even on a phone that had come to wait long between two hearings.
+        listening.early_every = 2 * RATE as usize;
+        let mut after = None;
+        for chunk in [sound(1.0, 0.0005), sound(14.0, 0.2)].concat().chunks(RATE as usize / 10) {
+            for told in listening.push(chunk, &mut hear).unwrap() {
+                match told {
+                    Told::Stretch(_) => after = Some(0),
+                    Told::SoFar(_) if after.is_some() => {
+                        assert_eq!(after, Some(1));
+                        return;
+                    }
+                    Told::SoFar(_) => listening.early_every = 2 * RATE as usize,
+                }
+            }
+            after = after.map(|chunks| chunks + 1);
+        }
+        panic!("never cut, or never heard after");
+    }
+
+    #[test]
     fn the_model_s_own_tokens_are_not_heard_words() {
         assert_eq!(strip_special(" <|ar|><|transcribe|>تبارك  الذي <|endoftext|>"), "تبارك الذي");
         assert_eq!(strip_special("بيده <|broken"), "بيده");
@@ -743,6 +770,10 @@ mod recital {
         let mut lines = Vec::new();
         let dump = std::env::var_os("RECITE_DUMP");
         let mut dumped = 0;
+        let takes = std::env::var("RECITE_TAKES").ok().and_then(|takes| {
+            let (least, each) = takes.split_once(',')?;
+            Some((least.parse::<f32>().ok()?, each.parse::<f32>().ok()?))
+        });
         let mut hear = |window: &[f32], care: Care| {
             // With RECITE_DUMP, each window heard carefully, to hear again on its own.
             if let (Some(dir), Care::Careful) = (&dump, care) {
@@ -750,7 +781,15 @@ mod recital {
                 let bytes: Vec<u8> = window.iter().flat_map(|sample| sample.to_le_bytes()).collect();
                 std::fs::write(std::path::Path::new(dir).join(format!("{dumped}.f32")), bytes).expect("dumped");
             }
-            hear(&model, window, care)
+            let started = std::time::Instant::now();
+            let heard = hear(&model, window, care);
+            // With RECITE_TAKES (seconds, and seconds more for each of the window's), as long
+            // as a phone takes over it.
+            if let Some((least, each)) = takes {
+                let whole = Duration::from_secs_f32(least + each * window.len() as f32 / RATE as f32);
+                std::thread::sleep(whole.saturating_sub(started.elapsed()));
+            }
+            heard
         };
         let timed = |hear: &mut Hear, push: &mut dyn FnMut(&mut Hear) -> Result<Vec<Told>, String>, fed: f32, clock: &mut f32| {
             let started = std::time::Instant::now();

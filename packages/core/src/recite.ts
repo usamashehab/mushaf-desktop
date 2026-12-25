@@ -41,6 +41,7 @@ export interface Recital {
 const VOCATIVES = new Set(['يا', 'ها', 'ويا', 'فيا'])
 
 const ISTIADHA = ['اعوذ', 'بالله', 'من', 'الشيطان', 'الرجيم']
+const IN_ISTIADHA = new Set([...ISTIADHA, 'السميع', 'العليم'])
 const BASMALA = ['بسم', 'الله', 'الرحمن', 'الرحيم']
 const SADAQA = ['صدق', 'الله', 'العظيم']
 
@@ -236,15 +237,28 @@ export function reciteIndex(searchText: SearchText, layout: PackLayout) {
 const startsWith = (tokens: string[], phrase: string[], at = 0) => phrase.every((word, i) => plain(tokens[at + i] ?? '') === word)
 
 /**
+ * Where what follows the isti'adha begins: 0 with none. The model can drop its first words,
+ * or write one twice; and some say "السميع العليم" in it.
+ */
+function afterIstiadha(heard: string[], expected: string[]): number {
+  if (startsWith(heard, ISTIADHA)) {
+    return ISTIADHA.length
+  }
+  const end = ISTIADHA.slice(-2)
+  const at = heard.slice(0, 8).findIndex((_, i) => startsWith(heard, end, i))
+  // The text may have such words itself: "فاستعذ بالله من الشيطان الرجيم".
+  const isText = at < 0 || [0, 1, 2, 3].some(i => startsWith(expected, end, i))
+
+  return !isText && heard.slice(0, at).every(word => isUnsure(word) || IN_ISTIADHA.has(plain(word))) ? at + end.length : 0
+}
+
+/**
  * What was heard, without what is said around a recitation: the isti'adha and the
  * basmala before it (unless the text begins with the basmala, or does after `skipped` words
  * the reciter need not say), "صدق الله العظيم" after.
  */
 export function withoutFormulas(heard: string[], expected: string[], skipped = 0): string[] {
-  let start = 0
-  if (startsWith(heard, ISTIADHA)) {
-    start += ISTIADHA.length
-  }
+  let start = afterIstiadha(heard, expected)
   if (startsWith(heard, BASMALA, start) && !startsWith(expected, BASMALA) && !startsWith(expected, BASMALA, skipped)) {
     start += BASMALA.length
   }
@@ -1431,10 +1445,21 @@ const wordsOf = (text: string, expected: string[]) => {
 /** What has been said of the stretch going on, heard before its pause. */
 export function followSoFar(following: Following, text: string, expected: string[], isFree: IsFree = NONE_FREE, after: string[] = []): Following {
   const words = wordsOf(text, expected)
+  if (words.length === 0) {
+    return following
+  }
+  const hearing = hearAgain(following.hearing, words, textOf(following, expected, isFree, after))
+  const next = { ...following, hearing, isCut: text.startsWith(CUT) }
+  if (hearing.last.length === words.length && words.every((word, i) => word === hearing.last[i])) {
+    return next
+  }
+  // A word heard wrong while it was half said can be settled so, and hold back all that is
+  // said after it until the pause: where the last hearing on its own comes further in the
+  // text, it stands.
+  const alone = { ...next, hearing: { settled: words.slice(0, -1), last: words } }
+  const reached = (one: Following) => recitalOf(one, expected, isFree, after).reached
 
-  return words.length === 0
-    ? following
-    : { ...following, hearing: hearAgain(following.hearing, words, textOf(following, expected, isFree, after)), isCut: text.startsWith(CUT) }
+  return reached(alone) > reached(next) ? alone : next
 }
 
 /**
@@ -1495,14 +1520,21 @@ function isStray(words: string[], following: Following, expected: string[], isFr
   return !near.some(token => isAlike(word, token) || soundsLike(word, token) >= 0.5)
 }
 
+/** Whether a stretch holds what is said before a recital, and no more. */
+const onlyFormulas = (words: string[], expected: string[]) => words.length > 0 && withoutFormulas(words, expected).length === 0
+
 /**
  * A stretch heard carefully at its pause: with the start the model may have dropped, from
  * what was settled before the pause, and without what the last stretch heard too.
  */
 export function followStretch(following: Following, text: string, expected: string[], isFree: IsFree = NONE_FREE, after: string[] = []): Following {
   const careful = wordsOf(text, expected)
-  const heard = beyond(careful, following.hearing.last)
-  const all = withStart(following.hearing.settled, heard, textOf(following, expected, isFree, after))
+  const against = textOf(following, expected, isFree, after)
+  const only = onlyFormulas(careful, expected.slice(against.from))
+  // Cut after the isti'adha and basmala, with the recital begun: what was heard of it stands,
+  // but for its last word, which may be cut off.
+  const begun = only ? withoutFormulas(following.hearing.last, expected).slice(0, -1) : []
+  const all = only ? [...careful, ...begun] : withStart(following.hearing.settled, beyond(careful, following.hearing.last), against)
   const found = added(following, all, text.startsWith(CUT))
   const stretch = isStray(found, following, expected, isFree, after) ? [] : found
   const next = { ...following, heard: stretch.length > 0 ? [...following.heard, stretch] : following.heard, hearing: NO_HEARING, isCut: false, last: all }

@@ -100,6 +100,44 @@ describe('grading a recital', () => {
     expect(withoutFormulas(heard('بسم الله الرحمن الرحيم الحمد لله رب العالمين'), fatihah)).toEqual(fatihah)
   })
 
+  test('an isti\'adha the model wrote in part, or twice over, is left out, but not the text\'s own', () => {
+    for (const said of ['بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', 'من الشيطان الرجيم', 'أعوذ أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ بالله السميع العليم من الشيطان الرجيم']) {
+      expect(withoutFormulas([...heard(said), ...mulk], mulk)).toEqual(mulk)
+    }
+    const seek = tokens([16, 98], [16, 98])
+    const from = seek.indexOf('بالله')
+    expect(withoutFormulas(seek.slice(from), seek.slice(from))).toEqual(seek.slice(from))
+    expect(withoutFormulas(seek.slice(from + 1), seek.slice(from))).toEqual(seek.slice(from + 1))
+  })
+
+  test('after an isti\'adha heard in part, words show as they are said, and nobody is stopped', () => {
+    let following = NOT_FOLLOWING
+    for (const said of ['أعوذ', 'أعوذ؟ بالله', 'أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ؟ بالله من الشيطان الرجيم', 'تبارك الذي']) {
+      following = followSoFar(following, said, mulk)
+    }
+    expect(recitalOf(following, mulk).reached).toBe(2)
+    following = followStretch(following, 'بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', mulk)
+    expect(recitalOf(following, mulk)).toMatchObject({ reached: 1, heldAt: undefined })
+    // The stretch cut there, further on: what was heard past it stays, and goes on.
+    following = NOT_FOLLOWING
+    for (const said of ['أعوذ بالله من الشيطان الرجيم', 'بسم الله الرحمن الرحيم', 'تبارك الذي', 'تبارك الذي بيده الملك وهو عاد']) {
+      following = followSoFar(following, said, mulk)
+    }
+    following = followStretch(following, 'بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', mulk)
+    expect(recitalOf(following, mulk)).toMatchObject({ reached: 5, heldAt: undefined })
+    following = followStretch(following, '… تبارك الذي بيده الملك وهو على كل شيء قدير', mulk)
+    expect(recitalOf(following, mulk)).toMatchObject({ reached: 9, extra: 0, heldAt: undefined })
+  })
+
+  test('a word misheard while half said does not hold back those said after it', () => {
+    let following = NOT_FOLLOWING
+    for (const said of ['تبارك', 'تباركا لن؟', 'تبارك الذي', 'تبارك الذي بيده']) {
+      following = followSoFar(following, said, mulk)
+    }
+    expect(recitalOf(following, mulk).reached).toBe(3)
+  })
+
+
   test('said fast: words parted otherwise are right; with a letter lost, unclear, never right and never a mistake', () => {
     const fatihah = tokens([1, 1], [1, 7])
     // As the model wrote a fast reciter, in the app's log.
