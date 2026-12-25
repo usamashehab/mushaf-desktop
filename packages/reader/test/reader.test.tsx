@@ -938,27 +938,26 @@ describe('reciting from memory', () => {
     hear('تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَخَلَقَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ')
     const first = wordsOf('67:1')
     expect(first.slice(0, 4).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
-    // The recital stops there: the word in red, hidden still, and nothing said past it shown.
-    expect(first[4]).toHaveClass('is-recite-held')
-    expect(first[4]).toHaveAttribute('aria-hidden', 'true')
-    expect(first.slice(5).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
-    expect(dock()).toHaveTextContent('قل الكلمة التي في الإطار')
+    // One word said otherwise is marked, with what was heard, and what is said after it shows.
+    expect(first[4]).toHaveClass('is-recite-wrong')
+    expect(first[4]).toHaveAttribute('title', 'سُمع: وخلق')
+    expect(first.slice(5).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
+    expect(dock()).toHaveTextContent('خطأ واحد')
     expect(dock()).not.toHaveTextContent('ابدأ الآن')
-    // Going on regardless does not get past it.
-    hear('الذي خلق الموت والحياة ليبلوكم')
-    expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    expect(bridge.chime).toHaveBeenCalledTimes(1)
 
-    // Said, it goes on, and the word keeps its mark.
-    hear('وهو على كل شيء قدير')
-    expect(wordsOf('67:1')[4]).toHaveClass('is-recite-wrong')
-    expect(wordsOf('67:1')[4]).toHaveAttribute('title', 'سُمع: وخلق')
-    expect(wordsOf('67:1').slice(5).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
-    expect(dock()).not.toHaveTextContent('قل الكلمة التي في الإطار')
-
-    // "ليبلوكم" left out; then the ayah said again from its start.
-    hear('الذي خلق الموت والحياة أيكم أحسن عملا وهو العزيز الغفور')
+    // "ليبلوكم أيكم" left out: the recital stops there, the word in red, hidden still, and nothing past it shown.
+    hear('الذي خلق الموت والحياة أحسن عملا وهو العزيز الغفور')
     expect(wordsOf('67:2')[4]).toHaveClass('is-recite-held')
+    expect(wordsOf('67:2')[4]).toHaveAttribute('aria-hidden', 'true')
+    expect(wordsOf('67:2').slice(5).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    expect(dock()).toHaveTextContent('قل الكلمة التي في الإطار')
+    // Going on regardless does not get past it.
+    hear('الذي خلق سبع سماوات طباقا')
+    expect(wordsOf('67:3').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    // Said again from its start, it goes on, and the word keeps its mark.
     hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
+    expect(dock()).not.toHaveTextContent('قل الكلمة التي في الإطار')
     const second = wordsOf('67:2')
     expect(second[4]).toHaveClass('is-recite-missed')
     expect(second[5]).toHaveClass('is-recite-ok')
@@ -1021,7 +1020,7 @@ describe('reciting from memory', () => {
     expect(document.querySelector('.is-recite-held')).toBeNull()
 
     // Missed again, and shown on asking: it need not be said to go on, and is not remembered.
-    hear('أيكم أحسن عملا وهو')
+    hear('أحسن عملا وهو')
     expect(wordsOf('67:2')[4]).toHaveClass('is-recite-held')
     fireEvent.click(wordsOf('67:2')[4] as HTMLElement)
     expect(wordsOf('67:2')[4]).toHaveClass('is-recite-helped')
@@ -1089,7 +1088,6 @@ describe('reciting from memory', () => {
     // Outside the range nothing is hidden.
     expect(wordsOf('67:3')[0]).not.toHaveClass('is-recite-hidden')
     hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
-    hear('وهو على كل شيء قدير')
     expect(bridge.stop).not.toHaveBeenCalled()
     hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
     expect(bridge.stop).toHaveBeenCalledTimes(1)
@@ -1188,7 +1186,6 @@ describe('reciting from memory', () => {
   test('an ayah set right, then said wrong, is not right any more', async () => {
     const { hear } = await reciting()
     hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
-    hear('وهو على كل شيء قدير')
     fireEvent.click(await screen.findByRole('button', { name: 'أعد تسميع الآية' }))
     await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
@@ -1254,7 +1251,6 @@ describe('reciting from memory', () => {
   test('an ayah recited again, given up as its mic opens, leaves the review as it was', async () => {
     const { bridge, hear } = await reciting()
     hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
-    hear('وهو على كل شيء قدير')
     const again = await screen.findByRole('button', { name: 'أعد تسميع الآية' })
     bridge.start.mockImplementation(() => new Promise<void>(() => {}))
     fireEvent.click(again)
@@ -1314,8 +1310,8 @@ describe('reciting from memory', () => {
       const { bridge, hear, kept } = await reciteKept()
       expect(bridge.start).toHaveBeenCalledWith(true, undefined)
       hear('تبارك الذي بيده الملك وهو على كل شيء قدير', { from: 1, to: 7 })
-      // A word missed, then the ayah again from its start: its sound is the last of the two.
-      hear('الذي خلق الموت والحياة أيكم أحسن عملا', { from: 8, to: 13 })
+      // Two words missed, then the ayah again from its start: its sound is the last of the two.
+      hear('الذي خلق الموت والحياة أحسن عملا', { from: 8, to: 13 })
       hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 15, to: 24 })
       await waitFor(() => expect(review()).toHaveTextContent('كلمة فائتة'))
       expect(kept.save).toHaveBeenLastCalledWith('1766650000000', expect.objectContaining({ v: 1, range: { surah: 67, from: 1, to: 2 } }))
@@ -1400,8 +1396,7 @@ describe('reciting from memory', () => {
 
     test('an ayah set right is told of as corrected; kept again in vain, it is not said to be saved', async () => {
       const { bridge, hear, kept } = await reciteKept()
-      hear('تبارك الذي بيده الملك وخلق على كل شيء قدير', { from: 1, to: 5 })
-      hear('وهو على كل شيء قدير', { from: 6, to: 9 })
+      hear('تبارك الذي بيده الملك وخلق على كل شيء قدير', { from: 1, to: 9 })
       hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 10, to: 20 })
       await waitFor(() => expect(kept.save).toHaveBeenCalledTimes(1))
       kept.save.mockRejectedValue(new Error('full'))
@@ -1437,8 +1432,7 @@ describe('reciting from memory', () => {
 
     test('turned off, no voice is kept, of an ayah recited again neither', async () => {
       const { bridge, hear, kept, where, unmount } = await reciteKept()
-      hear('تبارك الذي بيده الملك وخلق على كل شيء قدير', { from: 1, to: 5 })
-      hear('وهو على كل شيء قدير', { from: 6, to: 9 })
+      hear('تبارك الذي بيده الملك وخلق على كل شيء قدير', { from: 1, to: 9 })
       hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور', { from: 10, to: 20 })
       await waitFor(() => expect(kept.save).toHaveBeenCalled())
       kept.list.mockResolvedValue([{ id: '1766650000000', review: JSON.parse(JSON.stringify(kept.save.mock.lastCall?.[1])) as unknown }])

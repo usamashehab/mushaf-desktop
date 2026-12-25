@@ -32,6 +32,8 @@ export interface Recital {
    * phrase said again.
    */
   extras: { at: number; words: string[] }[]
+  /** Where words were heard that are in no place of the text and the model was not sure of: the expected word each came before. */
+  garbled?: number[]
   /** The word the recital waits at: missed, or said wrong, and not yet said since. */
   heldAt?: number | undefined
   /** How many expected words are in sight: those reached, or heard further on and not graded yet. */
@@ -615,6 +617,7 @@ function alignInParts(expected: string[], heard: string[], isFree: IsFree): Alig
         heardAs: aligned.heardAs.slice(0, place),
         places: aligned.places.slice(0, end),
         extras: aligned.extras.filter(run => run.at < place),
+        garbled: aligned.garbled?.filter(at => at < place) ?? [],
         extra: aligned.places.slice(0, end).filter(one => one < 0).length,
       },
     })
@@ -635,6 +638,7 @@ function alignInParts(expected: string[], heard: string[], isFree: IsFree): Alig
     reached: to + last.reached,
     extra: all.reduce((sum, part) => sum + part.aligned.extra, 0),
     extras: all.flatMap(part => part.aligned.extras.map(run => ({ ...run, at: part.from + run.at }))),
+    garbled: all.flatMap(part => part.aligned.garbled?.map(at => part.from + at) ?? []),
     places: all.flatMap(part => part.aligned.places.map(place => (place < 0 ? place : part.from + place))),
   }
 }
@@ -751,6 +755,7 @@ function alignWhole(
   const heardAs = new Array<string | undefined>(expected.length).fill(undefined)
   const places = new Array<number>(n).fill(-1)
   const extras: { at: number; words: string[] }[] = []
+  const garbled: number[] = []
   let extra = 0
   let i = n
   let j = reached
@@ -807,7 +812,9 @@ function alignWhole(
       isLeavingOut = true
     } else {
       extra++
-      if (!isUnsure(marked[i - 1] as string)) {
+      if (isUnsure(marked[i - 1] as string)) {
+        garbled.push(j)
+      } else {
         const run = extras[0]
         if (run && run.at === j && run.words.length > 0) {
           run.words.unshift(heard[i - 1] as string)
@@ -819,7 +826,7 @@ function alignWhole(
     }
   }
 
-  return { grades, heardAs, reached, extra, extras, places, cost: at(n, reached) }
+  return { grades, heardAs, reached, extra, extras, garbled, places, cost: at(n, reached) }
 }
 
 /**
@@ -1144,6 +1151,8 @@ export interface Following {
   kept: Pick<Recital, 'grades' | 'heardAs' | 'extras' | 'extra'>
   /** The mistakes waited at, by word: each stays one, though the word was said right after. */
   slips: ReadonlyMap<number, { grade: WordGrade; heardAs: string | undefined }>
+  /** The words marked mistakes and gone past: in sight since, one said after is not remembered, nor a mistake if it was misheard. */
+  marked: ReadonlySet<number>
   /** Words the careful hearing left out, that a quicker one had heard: not clear, but no mistake. */
   passed: ReadonlySet<number>
   isHeld: boolean
@@ -1165,6 +1174,7 @@ export const NOT_FOLLOWING: Following = {
   from: 0,
   kept: { grades: [], heardAs: [], extras: [], extra: 0 },
   slips: new Map(),
+  marked: new Set(),
   passed: new Set(),
   isHeld: false,
   isPast: false,
@@ -1370,18 +1380,77 @@ const textOf = (following: Following, expected: string[], isFree: IsFree, after:
 /** Whether a word was said, if not clearly. */
 const isSaid = (grade: WordGrade | undefined) => grade === 'ok' || grade === 'unclear'
 
+// Words left out in a row, as many as these, are the reciter's doing; one alone is as often the
+// model's, that mishears a word in so many of a reciter who makes no mistake.
+const LEFT_OUT = 2
+// So many words said after a mistake, the reciter has gone on.
+const WENT_ON = 2
+// At the very start, so many words may be lost before the mic, or the model, has caught up.
+const LOST_START = 4
+// Another text said in place of this one, sure enough to be waited at: so many words of it.
+const OTHER_TEXT = 4
+/** How many of some words, without their marks, the model was sure of: they are in what was `heard` unmarked. */
+const sureOf = (some: string[], heard: string[]) => some.filter(word => heard.includes(word)).length
+
 /**
- * The recital stopped at the first word left out or said wrong, or where another text was
+ * The mistakes in what was heard since the recital last waited, and which of them it waits
+ * at: some words in a row of which nothing was heard, with the text gone on with after them.
+ * The others are marked mistakes, and gone past: a word left out, or words heard otherwise,
+ * are as often misheard. The word waited at is gone past once something is said in its place,
+ * or it is come to from before.
+ */
+function mistakesIn(following: Following, part: Recital, expected: string[], isFree: IsFree, words: string[]) {
+  const { from, passed, isHeld } = following
+  const isMistake = (i: number) => {
+    const grade = part.grades[i]
+
+    return i < part.reached && !isSaid(grade) && !isFree(from + i) && !(grade === 'missed' && passed.has(from + i))
+  }
+  // The mistakes in a row that one is of: where they begin, and where what is after them does.
+  const runAt = (i: number): [number, number] => {
+    let [start, end] = [i, i + 1]
+    while (start > 0 && isMistake(start - 1)) {
+      start--
+    }
+    while (isMistake(end)) {
+      end++
+    }
+
+    return [start, end]
+  }
+  const isAtEnd = from + part.reached === expected.length
+  const isStop = (i: number) => {
+    const [start, end] = runAt(i)
+    const isThere = (at: number) => at >= start && at <= end
+    const other = part.extras.filter(run => isThere(run.at)).flatMap(run => run.words)
+    const heardThere =
+      part.grades.slice(start, end).filter(grade => grade === 'wrong').length + (part.garbled?.filter(isThere).length ?? 0) + (sureOf(other, words) < OTHER_TEXT ? other.length : 0)
+    if (start === 0 && isHeld) {
+      return heardThere === 0 && saidFrom(following, expected, words, isFree).length === words.length
+    }
+    const isLostStart = from + start === 0 && end <= LOST_START
+
+    return end - start >= LEFT_OUT && heardThere * 2 < end - start && !isLostStart
+  }
+  /** Only just made, it is not known yet whether the reciter goes on: nothing past it counts, nor is it waited at. */
+  const isOpen = (i: number) => part.reached - runAt(i)[1] < WENT_ON && !isAtEnd
+
+  return { isMistake, isStop, isPast: (i: number) => !isStop(i) && !isOpen(i) }
+}
+
+/**
+ * The recital stopped at the first of some words left out or said wrong, or where another text was
  * said: nothing said past it counts, and it goes on once that word is said.
  */
 function heldBack(following: Following, expected: string[], isFree: IsFree, after: string[]): Following {
   const { from, kept, slips, passed, isHeld, stops } = following
   const words = following.heard.flat()
   const part = gradeFrom(following, expected, words, isFree, after)
-  const isMistake = (grade: WordGrade | undefined, i: number) =>
-    i < part.reached && !isSaid(grade) && !isFree(from + i) && !(grade === 'missed' && passed.has(from + i))
-  const slip = part.grades.findIndex(isMistake)
-  const stray = notInText(part).find(run => run.at >= part.reached)
+  const { isMistake, isStop } = mistakesIn(following, part, expected, isFree, words)
+  const slip = part.grades.findIndex((_, i) => isMistake(i) && isStop(i))
+  // Of a noise or a talk nearby, the model is not sure.
+  const isWaiting = isHeld && part.reached === 0
+  const stray = notInText(part).find(run => run.at >= part.reached && (isWaiting || sureOf(run.words, words) >= OTHER_TEXT))
   // Words from further on in the text are not another text: what is before them was left out.
   const ahead = slip < 0 && isFromAhead(part.tail, expected, from + part.reached)
   // The whole text said, there is no word to wait at: what was said after it is told of, no more.
@@ -1558,7 +1627,11 @@ export function followStretch(following: Following, text: string, expected: stri
   // At a pause, words it has not were not said.
   const isShort = careful.length > 0 && text.endsWith(CUT)
 
-  return { ...held, inSight: isShort && !held.isHeld ? (recitalOf(following, expected, isFree, after).inSight ?? 0) : 0 }
+  const marked = recitalOf(held, expected, isFree, after).grades.flatMap((grade, i) =>
+    (grade === 'wrong' || grade === 'missed') && !held.slips.has(i) && !held.marked.has(i) ? [i] : [],
+  )
+
+  return { ...held, marked: marked.length > 0 ? new Set([...held.marked, ...marked]) : held.marked, inSight: isShort && !held.isHeld ? (recitalOf(following, expected, isFree, after).inSight ?? 0) : 0 }
 }
 
 /** The reciter has stopped: what was settled of the stretch going on stands. */
@@ -1596,7 +1669,9 @@ function saidOf(
   const sure = last.slice(0, last.findLastIndex(word => !isUnsure(word)) + 1)
   const heard = added(following, sure, following.isCut)
   const soFar = isStray(heard, following, expected, isFree, after) ? [] : heard
-  const part = soFar.length > 0 ? gradeFrom(following, expected, [...following.heard.flat(), ...soFar], isFree, after) : before
+  const words = [...following.heard.flat(), ...soFar]
+  const part = soFar.length > 0 ? gradeFrom(following, expected, words, isFree, after) : before
+  const { isPast } = mistakesIn(following, part, expected, isFree, words)
   const said: { grade: WordGrade | undefined; heardAs: string | undefined }[] = []
   for (let i = 0; i < part.reached; i++) {
     const at = from + i
@@ -1604,7 +1679,12 @@ function saidOf(
     const isSure = grade === 'ok' || (grade === 'unclear' && (i < before.reached || isShortened(heardAs ?? '', expected[at] as string)))
     const isPassed = grade === 'missed' && passed.has(at)
     if (!isSure && !isFree(at) && !isPassed) {
-      break
+      if (grade === 'unclear' || !isPast(i)) {
+        break
+      }
+      // Called a mistake once it is heard carefully: until then it stays hidden, and what follows it shows.
+      said.push(i < before.reached ? { grade, heardAs } : { grade: undefined, heardAs: undefined })
+      continue
     }
     said.push({ grade: isPassed ? 'unclear' : grade, heardAs })
   }
@@ -1618,7 +1698,7 @@ function saidOf(
  * carefully, before a word of it is called a mistake. Past a word not said, none shows.
  */
 export function recitalOf(following: Following, expected: string[], isFree: IsFree = NONE_FREE, after: string[] = []): Recital {
-  const { from, kept, slips, isHeld } = following
+  const { from, kept, slips, marked, isHeld } = following
   const before = gradeFrom(following, expected, following.heard.flat(), isFree, after)
   const grades = new Array<WordGrade | undefined>(expected.length).fill(undefined)
   const heardAs = new Array<string | undefined>(expected.length).fill(undefined)
@@ -1631,6 +1711,9 @@ export function recitalOf(following: Following, expected: string[], isFree: IsFr
   })
   const reached = from + said.length
   const inSight = Math.max(reached, following.inSight)
+  for (const at of marked) {
+    grades[at] = grades[at] === 'ok' ? 'unclear' : grades[at]
+  }
   for (const [at, slip] of slips) {
     grades[at] = slip.grade
     heardAs[at] = slip.heardAs

@@ -195,8 +195,9 @@ and star the ones you like. Some are not of the whole Quran; the list says which
 begin with, and listens as you recite. Begin when the bar says to: the mic is open then. Each
 word comes back as you reach it: plain when right, underlined with a red wave when you said
 another word, with two red lines when you skipped it, and with amber dots when the model
-could not make it out clearly enough to say. Miss a word, some words or an ayah, or say another
-word, and the recital waits there: the word is marked in red, still hidden, nothing you say past
+could not make it out clearly enough to say. One word missed or said otherwise is marked, and
+the recital goes on: it may be the model that misheard. Leave out some words or an ayah, or say
+another text, and it waits there: the word is marked in red, still hidden, nothing you say past
 it shows, and it goes on once you say it, from the word itself or from earlier in the ayah. A
 quiet sound marks each mistake (you can turn it off in **Options**, before you begin). The page
 turns as you go.

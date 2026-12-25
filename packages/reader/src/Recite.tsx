@@ -524,9 +524,10 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   }, [nextAt, words, given, show])
 
   const heldAt = isLive ? recital?.heldAt : undefined
-  // A mistake while listening: the reciter stopped at a word missed, going on without it, or
-  // other words said on the way. Each sounds once, quietly.
-  const mistakesSoFar = following.stops + (recital ? notInText(recital).length : 0)
+  // A mistake while listening: the reciter stopped at words missed, going on without them, one
+  // word gone past, or other words said on the way. Each sounds once, quietly.
+  const gonePast = recital?.grades.filter((grade, i) => (grade === 'wrong' || grade === 'missed') && !following.slips.has(i) && !isFree(i)).length ?? 0
+  const mistakesSoFar = following.stops + gonePast + (recital ? notInText(recital).length : 0)
   useEffect(() => {
     if (!isLive || mistakesSoFar <= told.current) {
       return
@@ -593,7 +594,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         // One word of two printed as one: waited at as a whole.
       } else if (at) {
         marks.set(key, { mark: isHelped && at.grade === 'missed' ? 'shown' : at.grade, heard: recital.heardAs[at.index], isHelped })
-      } else if (!marks.has(key) && i < (recital.inSight ?? 0)) {
+      } else if (!marks.has(key) && i >= recital.reached && i < (recital.inSight ?? 0)) {
         // Heard, and graded at the pause.
         marks.set(key, { mark: 'ok', isHelped })
       } else if (!marks.has(key)) {
