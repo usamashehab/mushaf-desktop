@@ -233,7 +233,7 @@ Start with `mushaf status`. It prints a line per agent like
 | The agent has worked past its minutes, but the Mushaf hasn't opened | It waits until you've left the keyboard and mouse for 30 seconds, until you answer an agent's question, and for 10 minutes after you put it away (see [What happens then](#what-happens-then)). `mushaf status` then says `ready: the Mushaf opens once you are not busy`. To open on time while you type, turn off **Only when I'm away from the keyboard** |
 | `The Mushaf app is not running.` | Open **Mushaf**, or run `mushaf open` |
 | No tray icon (GNOME) | Turn on the **AppIndicator** extension (Ubuntu has it on by default). Without a tray, closing the window quits the app; the next task starts it again |
-| First launch stops at "تعذّر التحميل" (the download failed) | The fonts download needs an internet connection that one time: connect, then try again |
+| First launch stops at "تعذّر التحميل" (the download failed) | The fonts download needs an internet connection that one time: connect, then try again. Versions up to 0.4.2 stop here even when connected, because 18 of the fonts changed on the server: install the latest version |
 
 ## Uninstall
 
