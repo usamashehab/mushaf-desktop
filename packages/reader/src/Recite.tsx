@@ -228,7 +228,12 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         }
         const { words, isFree, beyond } = text.current
         const before = followingRef.current
-        const after = followStretch(before, said, expectedRef.current, isFree, beyond)
+        const after = followStretch(before, said, expectedRef.current, isFree, beyond, at?.overlap)
+        // An opening alone leaves any preview provisional. It cannot
+        // finish the range or record those words at the opening's time.
+        if (after === before) {
+          return
+        }
         const recital = recitalOf(after, expectedRef.current, isFree, beyond)
         if (at && recording.current !== undefined) {
           const came = recitalOf({ ...before, hearing: NO_HEARING }, expectedRef.current, isFree, beyond).reached
@@ -617,6 +622,13 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     }
   }, [marks, isLive])
   useEffect(() => {
+    // A confirmed gap must be said or explicitly shown. A preview that
+    // crossed it cannot release it, even at a later pause.
+    if (heldAt !== undefined) {
+      seen.current.clear()
+
+      return
+    }
     const again = [...marks].flatMap(([key, { mark }]) => ((mark === 'hidden' || mark === 'held') && seen.current.has(key) ? [key] : []))
     if (again.length > 0) {
       show(again)

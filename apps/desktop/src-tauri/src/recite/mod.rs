@@ -362,6 +362,10 @@ enum Told {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 struct Stretch {
     text: String,
+    /// A second careful hearing across a cut, when the cut fell before
+    /// words already previewed. A preview alone cannot confirm them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overlap: Option<String>,
     from: f64,
     to: f64,
 }
@@ -372,6 +376,8 @@ struct Listening {
     segmenter: Segmenter,
     since_early: usize,
     early_every: usize,
+    /// Sound through the most complete preview, and its word count.
+    preview: Option<(Vec<f32>, usize)>,
     /// The window a pause seems to be ending, and what was heard of it, while the pause is
     /// waited out: if it does end there, it is not heard again.
     ahead: Option<(Vec<f32>, String)>,
@@ -382,7 +388,7 @@ type Hear<'a> = dyn FnMut(&[f32], Care) -> Result<String, String> + 'a;
 
 impl Listening {
     fn new() -> Self {
-        Self { segmenter: Segmenter::new(), since_early: 0, early_every: EARLY_EVERY, ahead: None }
+        Self { segmenter: Segmenter::new(), since_early: 0, early_every: EARLY_EVERY, ahead: None, preview: None }
     }
 
     /// A window, heard carefully. Heard as too few words for how long it is, the model
@@ -416,8 +422,17 @@ impl Listening {
 
     fn stretch(&mut self, window: &Window, hear: &mut Hear) -> Result<Told, String> {
         let seconds = |samples: usize| samples as f64 / f64::from(RATE);
-        let text = Self::told(window.is_cut, self.hear_ended(&window.sound, hear)?);
-        Ok(Told::Stretch(Stretch { text, from: seconds(window.at), to: seconds(window.at + window.sound.len()) }))
+        let text = self.hear_ended(&window.sound, hear)?;
+        // A long window can lose its opening, or be cut before the last
+        // preview. Check the more complete audio before using either end.
+        let overlap = match self.preview.take() {
+            Some((sound, words)) if window.sound.len() >= segment::EARLIEST_CUT && words > text.split_whitespace().count() => {
+                Some(hear(&sound, Care::Careful)?)
+            }
+            _ => None,
+        };
+        let text = Self::told(window.is_cut, text);
+        Ok(Told::Stretch(Stretch { text, overlap, from: seconds(window.at), to: seconds(window.at + window.sound.len()) }))
     }
 
     /// 16 kHz sound in; what to tell the page out.
@@ -442,7 +457,12 @@ impl Listening {
             if let Some(so_far) = self.segmenter.current() {
                 self.since_early = 0;
                 let started = std::time::Instant::now();
-                told.push(Told::SoFar(Self::told(self.segmenter.is_cut(), hear(so_far, Care::Quick)?)));
+                let text = hear(so_far, Care::Quick)?;
+                let words = text.split_whitespace().count();
+                if so_far.len() >= segment::EARLIEST_CUT && self.preview.as_ref().is_none_or(|(_, count)| words >= *count) {
+                    self.preview = Some((so_far.to_vec(), words));
+                }
+                told.push(Told::SoFar(Self::told(self.segmenter.is_cut(), text)));
                 // On a computer slow enough that hearing takes a good part of the wait, less often.
                 let took = (started.elapsed().as_secs_f32() * RATE as f32) as usize;
                 self.early_every = EARLY_EVERY.max(took * 2);
@@ -477,7 +497,7 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
         for told in told {
             let _ = match told {
                 Told::SoFar(text) => app.emit("recite-hearing", text),
-                Told::Stretch(Stretch { text, from, to }) => app.emit("recite-heard", Stretch { text, from: from + before, to: to + before }),
+                Told::Stretch(Stretch { text, overlap, from, to }) => app.emit("recite-heard", Stretch { text, overlap, from: from + before, to: to + before }),
             };
         }
     };
@@ -529,11 +549,7 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
     if let Some(take) = take {
         let _ = take.finish();
     }
-    if let Ok(mut session) = recite.session.lock() {
-        if session.as_ref().is_some_and(|(current, _)| *current == id) {
-            *session = None;
-        }
-    };
+    end_session(&recite, id);
     let _ = app.emit("recite-ended", failure);
     #[cfg(mobile)]
     {
@@ -546,7 +562,45 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
     }
 }
 
-/// Starts hearing the reciter: loads the model (once), opens the mic. With `keep`, the
+/// Reserve the session before opening the stream, so leaving the app can
+/// close the mic even during a cold model load. Failure drops the stop sender.
+fn start_mic<M>(
+    recite: &Recite,
+    open: impl FnOnce(Receiver<()>) -> Result<u32, String>,
+    load: impl FnOnce() -> Result<M, String>,
+) -> Result<(u64, u32, M), String> {
+    let (stop, stopped) = mpsc::channel();
+    let id = recite.sessions.fetch_add(1, Ordering::SeqCst) + 1;
+    {
+        let mut session = recite.session.lock().map_err(|error| error.to_string())?;
+        if session.is_some() {
+            return Err("already listening".to_string());
+        }
+        *session = Some((id, stop));
+    }
+    let start = || {
+        if recite.leaving.load(Ordering::SeqCst) {
+            return Err("the app was left before the mic opened".to_string());
+        }
+        let rate = open(stopped)?;
+        let model = load()?;
+        if recite.leaving.load(Ordering::SeqCst) {
+            return Err("the app was left while the model loaded".to_string());
+        }
+        Ok((id, rate, model))
+    };
+    start().inspect_err(|_| end_session(recite, id))
+}
+
+fn end_session(recite: &Recite, id: u64) {
+    if let Ok(mut session) = recite.session.lock() {
+        if session.as_ref().is_some_and(|(current, _)| *current == id) {
+            *session = None;
+        }
+    }
+}
+
+/// Starts hearing the reciter: buffers the mic while the model loads. With `keep`, the
 /// sound is kept too, in a recital of its own or at the end of `into`: gives back which.
 #[tauri::command]
 pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Option<String>) -> Result<Option<String>, String> {
@@ -562,32 +616,28 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Optio
         // Before the model: its seconds are not spent on a mic that is refused.
         #[cfg(mobile)]
         crate::phone::ask_for_mic(&handle)?;
-        let model = load_model(&handle, &recite)?;
-        // Loading takes seconds, and the app may be left meanwhile: no mic opens behind it.
-        let has_left = || recite.leaving.load(Ordering::SeqCst);
-        if has_left() {
-            return Err("the app was left before the mic opened".to_string());
-        }
-        #[cfg(mobile)]
-        crate::phone::open_audio(&handle)?;
         let (sound_tx, sound_rx) = mpsc::channel();
-        let (stop_tx, stop_rx) = mpsc::channel();
-        let rate = open_mic(sound_tx, stop_rx)?;
+        let open = |stop| {
+            #[cfg(mobile)]
+            crate::phone::open_audio(&handle)?;
+            open_mic(sound_tx, stop)
+        };
+        let (id, rate, model) = start_mic(&recite, open, || load_model(&handle, &recite)).inspect_err(|_| {
+            #[cfg(mobile)]
+            if recite.session.lock().is_ok_and(|session| session.is_none()) {
+                crate::phone::close_audio(&handle);
+            }
+        })?;
         // Once the mic is open: before, there may be nothing to keep. One that can't be kept is still heard.
         let take = keep.then(|| takes::folder(&handle).and_then(|folder| Take::open(&folder, into.as_deref()))).and_then(|take| {
             take.inspect_err(|error| eprintln!("recite: not kept: {error}")).ok()
         });
         let kept_in = take.as_ref().map(|take| take.id.clone());
-        let id = recite.sessions.fetch_add(1, Ordering::SeqCst) + 1;
-        *recite.session.lock().map_err(|error| error.to_string())? = Some((id, stop_tx));
-        // Left before there was a session to stop: `recite_leave` marked it, and found none.
-        if has_left() {
-            recite_stop(handle.state::<Recite>());
-        }
         let worker = handle.clone();
         std::thread::Builder::new()
             .name("recite-hear".into())
             .spawn(move || listen(worker, model, sound_rx, rate, id, take))
+            .inspect_err(|_| end_session(&recite, id))
             .map_err(|error| error.to_string())?;
         #[cfg(mobile)]
         crate::phone::keep_awake(&handle, true);
@@ -649,6 +699,25 @@ mod tests {
     use super::{segment, strip_special, Care, Listening, Stretch, Told, PHONE_FRAMES, RATE};
 
     #[test]
+    fn the_mic_buffers_while_loading_and_closes_on_failure() {
+        let recite = super::Recite::default();
+        let (sound, samples) = std::sync::mpsc::channel();
+        let mut mic = None;
+        let result = super::start_mic(&recite, |stop| {
+            mic = Some(stop);
+            sound.send("تبارك").unwrap();
+            Ok(RATE)
+        }, || {
+            assert!(recite.session.lock().unwrap().is_some());
+            assert_eq!(samples.try_recv().unwrap(), "تبارك");
+            Err::<(), _>("load failed".to_string())
+        });
+        assert!(result.is_err());
+        assert!(recite.session.lock().unwrap().is_none());
+        assert_eq!(mic.unwrap().try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
     fn a_phone_s_model_holds_the_longest_window() {
         let longest = segment::MAX_FRAMES * segment::FRAME;
         let held = PHONE_FRAMES as usize * RATE as usize / 50;
@@ -671,6 +740,29 @@ mod tests {
     }
 
     #[test]
+    fn words_previewed_beyond_a_cut_are_heard_again_carefully() {
+        let mut listening = Listening::new();
+        let mut hear = |samples: &[f32], care: Care| {
+            Ok(match care {
+                Care::Quick if samples.len() > 11 * RATE as usize => "وهو على كل",
+                Care::Quick => "تبارك الذي بيده الملك وهو على كل",
+                Care::Careful if samples.len() > 9 * RATE as usize => "تبارك الذي بيده الملك وهو على؟",
+                Care::Careful => "تبارك الذي بيده الملك وهو",
+            }.to_string())
+        };
+        listening.push(&sound(1.0, 0.0005), &mut hear).unwrap();
+        listening.push(&sound(10.0, 0.2), &mut hear).unwrap();
+        // The last preview drops the start. Keep the earlier, fuller audio.
+        listening.push(&sound(1.0, 0.2), &mut hear).unwrap();
+        let cut = segment::Window { sound: sound(8.0, 0.2), at: 0, is_cut: false };
+        let Told::Stretch(stretch) = listening.stretch(&cut, &mut hear).unwrap() else { panic!("no stretch") };
+        assert_eq!(stretch.text, "تبارك الذي بيده الملك وهو");
+        assert_eq!(stretch.overlap.as_deref(), Some("تبارك الذي بيده الملك وهو على؟"));
+        let Told::Stretch(next) = listening.stretch(&cut, &mut hear).unwrap() else { panic!("no stretch") };
+        assert!(next.overlap.is_none());
+    }
+
+    #[test]
     fn a_window_heard_while_its_pause_is_waited_out_is_not_heard_again() {
         let mut careful = 0;
         let mut hear = |_: &[f32], care: Care| {
@@ -685,7 +777,7 @@ mod tests {
                 told.extend(listening.push(chunk, &mut hear).unwrap());
             }
         }
-        let Some(Told::Stretch(Stretch { text, from, to })) = told.last() else { panic!("no stretch") };
+        let Some(Told::Stretch(Stretch { text, from, to, overlap: None })) = told.last() else { panic!("no stretch") };
         assert_eq!(text, "تبارك الذي");
         // Said from the first second to the third, with a little quiet about it.
         assert!((0.5..=1.0).contains(from) && (3.0..=3.5).contains(to), "{from} {to}");
@@ -760,13 +852,14 @@ mod recital {
         };
         let mut write = |told: Vec<Told>, at: f32, fed: f32| {
             for told in told {
-                let (kind, text, from, to) = match told {
-                    Told::SoFar(text) => ("so far", text, 0.0, 0.0),
-                    Told::Stretch(Stretch { text, from, to }) => ("window", text, from, to),
+                let (kind, text, from, to, overlap) = match told {
+                    Told::SoFar(text) => ("so far", text, 0.0, 0.0, None),
+                    Told::Stretch(Stretch { text, from, to, overlap }) => ("window", text, from, to, overlap),
                 };
                 lines.push(format!(
-                    "{{\"at\":{at:.2},\"fed\":{fed:.2},\"kind\":\"{kind}\",\"from\":{from:.2},\"to\":{to:.2},\"text\":\"{}\"}}",
-                    text.replace('"', "")
+                    r#"{{"at":{at:.2},"fed":{fed:.2},"kind":"{kind}","from":{from:.2},"to":{to:.2},"text":{},"overlap":{}}}"#,
+                    serde_json::json!(text),
+                    serde_json::json!(overlap),
                 ));
             }
         };

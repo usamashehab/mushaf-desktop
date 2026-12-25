@@ -938,27 +938,15 @@ describe('reciting from memory', () => {
     hear('تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَخَلَقَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ')
     const first = wordsOf('67:1')
     expect(first.slice(0, 4).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
-    // The recital stops there: the word in red, hidden still, and nothing said past it shown.
-    expect(first[4]).toHaveClass('is-recite-held')
-    expect(first[4]).toHaveAttribute('aria-hidden', 'true')
-    expect(first.slice(5).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
-    expect(dock()).toHaveTextContent('قل الكلمة التي في الإطار')
+    // An isolated substitution stays wrong, and the rest remains visible.
     expect(dock()).not.toHaveTextContent('ابدأ الآن')
-    // Going on regardless does not get past it.
-    hear('الذي خلق الموت والحياة ليبلوكم')
-    expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
-
-    // Said, it goes on, and the word keeps its mark.
-    hear('وهو على كل شيء قدير')
     expect(wordsOf('67:1')[4]).toHaveClass('is-recite-wrong')
     expect(wordsOf('67:1')[4]).toHaveAttribute('title', 'سُمع: وخلق')
     expect(wordsOf('67:1').slice(5).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
     expect(dock()).not.toHaveTextContent('قل الكلمة التي في الإطار')
 
-    // "ليبلوكم" left out; then the ayah said again from its start.
+    // "ليبلوكم" alone left out.
     hear('الذي خلق الموت والحياة أيكم أحسن عملا وهو العزيز الغفور')
-    expect(wordsOf('67:2')[4]).toHaveClass('is-recite-held')
-    hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
     const second = wordsOf('67:2')
     expect(second[4]).toHaveClass('is-recite-missed')
     expect(second[5]).toHaveClass('is-recite-ok')
@@ -976,6 +964,26 @@ describe('reciting from memory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'تم' }))
     expect(screen.queryByRole('complementary', { name: 'التسميع من الحفظ' })).not.toBeInTheDocument()
     expect(document.querySelector('[class*="is-recite-"]')).toBeNull()
+  })
+
+  test('a preview does not show or release the words past a confirmed gap', async () => {
+    const { bridge, hear, hearSoFar } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hearSoFar('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    hear('تبارك الذي بيده الملك كل شيء قدير')
+    const first = wordsOf('67:1')
+    expect(first[4]).toHaveClass('is-recite-held')
+    expect(first[4]).toHaveAttribute('aria-hidden', 'true')
+    expect(first.slice(5).every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    expect(dock()).toHaveTextContent('قل الكلمة التي في الإطار')
+    hear('الذي خلق الموت والحياة ليبلوكم')
+    expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
+    hear('وهو على كل شيء قدير')
+    expect(wordsOf('67:1')[4]).toHaveClass('is-recite-missed')
+    expect(wordsOf('67:1').slice(5).every(word => word.classList.contains('is-recite-ok'))).toBe(true)
   })
 
   test('words heard right show as they are said, before the pause; one cut off waits', async () => {
@@ -1021,7 +1029,7 @@ describe('reciting from memory', () => {
     expect(document.querySelector('.is-recite-held')).toBeNull()
 
     // Missed again, and shown on asking: it need not be said to go on, and is not remembered.
-    hear('أيكم أحسن عملا وهو')
+    hear('أحسن عملا وهو')
     expect(wordsOf('67:2')[4]).toHaveClass('is-recite-held')
     fireEvent.click(wordsOf('67:2')[4] as HTMLElement)
     expect(wordsOf('67:2')[4]).toHaveClass('is-recite-helped')
@@ -1172,6 +1180,16 @@ describe('reciting from memory', () => {
 
     return fake
   }
+
+  test('an opening heard at a cut cannot finish a range on preview words alone', async () => {
+    const { bridge, hear, hearSoFar } = await reciting()
+    const verse = 'تبارك الذي بيده الملك وهو على كل شيء قدير'
+    hearSoFar(verse)
+    hear('أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم')
+    expect(bridge.stop).not.toHaveBeenCalled()
+    hear('… ' + verse)
+    expect(bridge.stop).toHaveBeenCalledTimes(1)
+  })
 
   test('a word gone past stays hidden until the pause; one that showed and was then not heard was read, not remembered', async () => {
     const { hear, hearSoFar } = await reciting()

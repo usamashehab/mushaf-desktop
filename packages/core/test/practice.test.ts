@@ -114,12 +114,13 @@ describe('coming to the end', () => {
   const after = (text: string[], ...stretches: string[][]) =>
     isComplete(recitalOf(stretches.reduce((following, one) => followStretch(following, one.join(' '), text), NOT_FOLLOWING), text))
 
-  test('is reciting up to it, with nothing left out', () => {
+  test('reaches the end past one missed word, but not a gap', () => {
     expect(after(expected, expected)).toBe(true)
     expect(after(expected, expected.slice(0, -1))).toBe(false)
     const at = expected.length - 4
     const without = expected.filter((_, i) => i !== at)
-    expect(after(expected, without)).toBe(false)
+    expect(after(expected, without)).toBe(true)
+    expect(after(expected, without.filter((_, i) => i !== at))).toBe(false)
     expect(after(expected, without, expected.slice(at))).toBe(true)
   })
 

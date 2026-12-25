@@ -20,6 +20,7 @@ pub(super) const MAX_FRAMES: usize = 400;
 /// Where to cut a long window: its quietest moment in this last stretch, a gap between
 /// words more likely than not.
 const CUT_SEARCH_FRAMES: usize = 167;
+pub(super) const EARLIEST_CUT: usize = (MAX_FRAMES - CUT_SEARCH_FRAMES) * FRAME;
 /// The moment: this many frames, so a cut falls in a gap, not in a word's quiet letter.
 const CUT_FRAMES: usize = 8;
 /// Heard again at the start of the next window, when a window is cut without a pause:
@@ -211,6 +212,17 @@ impl Segmenter {
             self.quiet_frames += 1;
         }
 
+        // The mic may open in a syllable. If it starts loud, keep the first
+        // 600 ms to distinguish a rising or falling voice from steady noise.
+        if self.start == 0 && self.loudness.len() <= MIN_SPEECH_FRAMES && self.loudness[0] > 3.0 * MIN_SPEECH_RMS {
+            if self.loudness.len() < MIN_SPEECH_FRAMES {
+                return None;
+            }
+            if self.loudness.iter().any(|&rms| rms > self.floor * 4.0 / 3.0) {
+                self.floor = self.floor.min(MIN_SPEECH_RMS);
+                self.count_frames();
+            }
+        }
         // Nothing said yet: keep only a little silence before the speech to come.
         if self.speech_frames == 0 {
             self.keep_last(MARGIN_FRAMES);
@@ -254,13 +266,17 @@ impl Segmenter {
         self.start += from * FRAME;
         self.is_cut = overlap > 0;
         self.loudness.drain(..from);
-        let threshold = self.threshold();
-        self.speech_frames = self.loudness.iter().filter(|&&loud| loud > threshold).count();
-        self.quiet_frames = self.loudness.iter().rev().take_while(|&&loud| loud <= threshold).count();
+        self.count_frames();
         if self.speech_frames == 0 {
             self.keep_last(MARGIN_FRAMES);
         }
         window
+    }
+
+    fn count_frames(&mut self) {
+        let threshold = self.threshold();
+        self.speech_frames = self.loudness.iter().filter(|&&loud| loud > threshold).count();
+        self.quiet_frames = self.loudness.iter().rev().take_while(|&&loud| loud <= threshold).count();
     }
 
     /// Nothing is being said: only a little of the quiet is kept, and none of the last window's end.
@@ -296,6 +312,25 @@ mod tests {
 
     fn seconds(window: &[f32]) -> f32 {
         window.len() as f32 / RATE as f32
+    }
+
+    #[test]
+    fn speech_already_under_way_is_kept_from_the_first_frame() {
+        let mut segmenter = Segmenter::new();
+        // A loud syllable first, followed by softer ones, with no quiet to sample.
+        segmenter.push(&tone(0.3, 0.3));
+        segmenter.push(&tone(0.9, 0.08));
+        let first = segmenter.current().expect("speech before the first pause");
+        assert_eq!(first.len(), RATE as usize * 12 / 10);
+        assert_eq!(segmenter.push(&silence(1.0))[0].at, 0);
+    }
+
+    #[test]
+    fn steady_background_sound_at_start_is_not_speech() {
+        let mut segmenter = Segmenter::new();
+        let room = vec![0.02; RATE as usize * 2];
+        assert!(segmenter.push(&room).is_empty());
+        assert!(segmenter.finish().is_none());
     }
 
     #[test]

@@ -70,7 +70,7 @@ const recite: ReciteBridge = {
   },
   stop: () => invoke('recite_stop'),
   chime: () => void invoke('recite_chime'),
-  onHeard: listener => on<{ text: string; from: number; to: number }>('recite-heard', ({ text, ...at }) => listener(text, at)),
+  onHeard: listener => on<{ text: string; from: number; to: number; overlap?: string }>('recite-heard', ({ text, ...at }) => listener(text, at)),
   onHearing: listener => on<string>('recite-hearing', listener),
   onLevel: listener => on<number>('recite-level', listener),
   onEnded: listener => on<string | null>('recite-ended', listener),

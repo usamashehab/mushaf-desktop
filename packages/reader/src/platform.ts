@@ -52,7 +52,7 @@ export interface ReciteBridge {
    * A stretch of the recital as the model wrote it, ended by a pause; a word it was not
    * sure of has "؟" after it. Empty if nothing was made out.
    */
-  onHeard(listener: (text: string, at?: Span) => void): Unlisten
+  onHeard(listener: (text: string, at?: Span & { overlap?: string }) => void): Unlisten
   /**
    * What has been said of the stretch going on, so far, heard every second or two
    * before the pause that ends it. `onHeard` takes its place when that comes.
