@@ -39,15 +39,15 @@ async function get<T>(path: string): Promise<T> {
   return ((await reply.json()) as { data: T }).data
 }
 
-/** Asks again a few times when the server is only busy: a recording is left out for not being there, not for that. */
+/** Asks again a few times when the server is only busy, or not reached: a recording is left out for not being there, not for that. */
 async function ask(url: string, options?: RequestInit): Promise<Response> {
   for (let tries = 1; ; tries++) {
-    const reply = await fetch(url, options)
-    if (reply.status !== 408 && reply.status !== 429 && reply.status < 500) {
+    const reply = await fetch(url, options).catch((error: Error) => error)
+    if (reply instanceof Response && reply.status !== 408 && reply.status !== 429 && reply.status < 500) {
       return reply
     }
     if (tries === 5) {
-      throw new Error(`${url}: ${reply.status}`)
+      throw new Error(`${url}: ${reply instanceof Response ? reply.status : String(reply.cause ?? reply)}`)
     }
     await new Promise(resolve => setTimeout(resolve, tries * 5000))
   }

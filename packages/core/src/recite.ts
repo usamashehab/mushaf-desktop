@@ -273,15 +273,8 @@ function isShortened(heard: string, expected: string): boolean {
 /** Letters as sounded: a long "a" however it is written. */
 const asSounded = (letters: string) => letters.replaceAll('ى', 'ا')
 
-/** Words said together: a letter that ends one and begins the next is said once. */
-const joined = (words: string[]) => words.reduce((said, word) => said + (word.startsWith(said.at(-1) ?? ' ') ? word.slice(1) : word), '')
-
 /** Whether words heard are the text's, letter for letter, wherever the model parted them. */
-const isSameLetters = (heard: string[], expected: string[]) => {
-  const [said, text] = [heard.map(asSounded), expected.map(asSounded)]
-
-  return said.join('') === text.join('') || joined(said) === joined(text)
-}
+const isSameLetters = (heard: string[], expected: string[]) => asSounded(heard.join('')) === asSounded(expected.join(''))
 
 /** Whether one is the other with a word or more left out: words left out, not run together. */
 const isWithout = (fewer: string[], more: string[]) => {
@@ -479,15 +472,29 @@ function align(expected: string[], heard: string[], isFreeStart: boolean): Align
   // most of it is one stretch of the text, in order, heard right or near, in the words
   // before where it was heard or those it was heard in place of; or most of it is such
   // stretches, an ayah begun again and again.
-  const isRepeat = (run: { at: number; words: string[] }) => {
-    const near = expected.slice(Math.max(0, run.at - 20), run.at + run.words.length + 3)
-    const said = inStretch(run.words, near)
-
+  const said = extras.flatMap(run => {
+    const { at, words } = run
+    const near = expected.slice(Math.max(0, at - Math.max(20, words.length + 10)), at + words.length + 3)
+    const alike = inStretch(words, near)
     // One word the two have in common, of several, is no phrase: "الله" is in many an ayah.
-    return (said >= Math.min(2, run.words.length) && said * 2 >= run.words.length) || inPieces(run.words, near) * 10 >= run.words.length * 7
-  }
+    const isRepeat = (alike >= Math.min(2, words.length) && alike * 2 >= words.length) || inPieces(words, near) * 10 >= words.length * 7
+    if (!isRepeat) {
+      return [run]
+    }
+    // Words of it unlike any there are not the phrase's: "قل أعوذ برب الناس" for "قل أعوذ برب الفلق".
+    const isOther = words.map(word => !near.some(token => isAlike(word, token) || soundsLike(word, token) >= SLIGHT))
 
-  return { ...rest, places, extras: extras.filter(run => !isRepeat(run)) }
+    return words.flatMap((_, i) => {
+      if (!isOther[i] || isOther[i - 1]) {
+        return []
+      }
+      const end = isOther.indexOf(false, i)
+
+      return [{ at, words: words.slice(i, end < 0 ? undefined : end) }]
+    })
+  })
+
+  return { ...rest, places, extras: said }
 }
 
 type Aligned = Recital & { places: number[] }
@@ -521,7 +528,7 @@ function alignInParts(expected: string[], heard: string[]): Aligned {
   let size = PART
   while (heard.length - from > size) {
     const some = heard.slice(from, from + size)
-    const aligned = alignWhole(expected.slice(to), some, false)
+    const aligned = alignReaching(expected.slice(to), some, heard.length * 2 + 60 - to)
     const end = anchorIn(aligned.places, some, expected, to)
     if (end === undefined) {
       size *= 2
@@ -546,7 +553,7 @@ function alignInParts(expected: string[], heard: string[]): Aligned {
     size = PART
   }
   settledParts.set(expected, parts)
-  const last = alignWhole(expected.slice(to), heard.slice(from), false)
+  const last = alignReaching(expected.slice(to), heard.slice(from), heard.length * 2 + 60 - to)
   if (parts.length === 0) {
     return last
   }
@@ -559,6 +566,20 @@ function alignInParts(expected: string[], heard: string[]): Aligned {
     extra: all.reduce((sum, part) => sum + part.aligned.extra, 0),
     extras: all.flatMap(part => part.aligned.extras.map(run => ({ ...run, at: part.from + run.at }))),
     places: all.flatMap(part => part.aligned.places.map(place => (place < 0 ? place : part.from + place))),
+  }
+}
+
+/**
+ * An alignment that looks no further on in the text than it needs to: further, up to
+ * `most`, only if the words heard fit so ill here that they may be from beyond.
+ */
+function alignReaching(expected: string[], heard: string[], most: number): Aligned {
+  for (let reach = heard.length * 2 + 60; ; reach *= 2) {
+    const aligned = alignWhole(expected, heard, false, reach)
+    // Getting past `reach` leaves out at least this many words, which costs as much.
+    if (aligned.cost <= reach - heard.length * 2 || reach >= Math.min(most, expected.length)) {
+      return aligned
+    }
   }
 }
 
@@ -578,11 +599,11 @@ function anchorIn(places: number[], heard: string[], expected: string[], from: n
   return end
 }
 
-function alignWhole(expected: string[], marked: string[], isFreeStart: boolean): Aligned {
+function alignWhole(expected: string[], marked: string[], isFreeStart: boolean, reach = marked.length * 2 + 60): Aligned & { cost: number } {
   const heard = marked.map(plain)
   const n = heard.length
   // The reciter can't be further on than this, unless they skipped more than a few ayahs.
-  const m = Math.min(expected.length, n * 2 + 60)
+  const m = Math.min(expected.length, reach)
   const width = m + 1
   const cost = new Uint32Array((n + 1) * width)
   const at = (i: number, j: number) => cost[i * width + j] as number
@@ -704,7 +725,7 @@ function alignWhole(expected: string[], marked: string[], isFreeStart: boolean):
     }
   }
 
-  return { grades, heardAs, reached, extra, extras, places }
+  return { grades, heardAs, reached, extra, extras, places, cost: at(n, reached) }
 }
 
 /**
@@ -1014,15 +1035,17 @@ export interface Following {
   hearing: Hearing
   /** Whether the stretch being heard was cut from the last without a pause, and so begins with the end of it. */
   isCut: boolean
+  /** All that was heard of the last stretch, though none of it may be the recital's. */
+  last: string[]
 }
 
-export const NOT_FOLLOWING: Following = { heard: [], hearing: NO_HEARING, isCut: false }
+export const NOT_FOLLOWING: Following = { heard: [], hearing: NO_HEARING, isCut: false, last: [] }
 
 // Before a stretch heard that was cut from the one before it without a pause.
 const CUT = '…'
 
 /** What a stretch adds to the one before it: all of it, after a pause, though it may begin with the same word. */
-const added = (following: Following, words: string[], isCut: boolean) => (isCut ? afterLast(following.heard.at(-1) ?? [], words) : words)
+const added = (following: Following, words: string[], isCut: boolean) => (isCut ? afterLast(following.last, words) : words)
 
 /** The words to recite, from where the stretches heard so far have got to. */
 const textOf = (following: Following, expected: string[]): TextHeard => ({
@@ -1043,7 +1066,7 @@ export function followSoFar(following: Following, text: string, expected: string
 
   return words.length === 0
     ? following
-    : { heard: following.heard, hearing: hearAgain(following.hearing, words, textOf(following, expected)), isCut: text.startsWith(CUT) }
+    : { ...following, hearing: hearAgain(following.hearing, words, textOf(following, expected)), isCut: text.startsWith(CUT) }
 }
 
 /**
@@ -1105,10 +1128,11 @@ function isStray(words: string[], heard: string[][], expected: string[]): boolea
 export function followStretch(following: Following, text: string, expected: string[]): Following {
   const careful = wordsOf(text, expected)
   const heard = beyond(careful, following.hearing.last)
-  const found = added(following, withStart(following.hearing.settled, heard, textOf(following, expected)), text.startsWith(CUT))
+  const all = withStart(following.hearing.settled, heard, textOf(following, expected))
+  const found = added(following, all, text.startsWith(CUT))
   const stretch = isStray(found, following.heard, expected) ? [] : found
 
-  return { heard: stretch.length > 0 ? [...following.heard, stretch] : following.heard, hearing: NO_HEARING, isCut: false }
+  return { heard: stretch.length > 0 ? [...following.heard, stretch] : following.heard, hearing: NO_HEARING, isCut: false, last: all }
 }
 
 /** The reciter has stopped: what was settled of the stretch going on stands. */
@@ -1116,6 +1140,7 @@ export const followEnd = (following: Following): Following => ({
   heard: following.hearing.settled.length > 0 ? [...following.heard, added(following, following.hearing.settled, following.isCut)] : following.heard,
   hearing: NO_HEARING,
   isCut: false,
+  last: [],
 })
 
 /**

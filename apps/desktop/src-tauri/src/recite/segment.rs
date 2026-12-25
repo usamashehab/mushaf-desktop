@@ -257,7 +257,9 @@ impl Segmenter {
         window
     }
 
+    /// Nothing is being said: only a little of the quiet is kept, and none of the last window's end.
     fn keep_last(&mut self, frames: usize) {
+        self.is_cut = false;
         if self.loudness.len() > frames {
             let drop = self.loudness.len() - frames;
             self.loudness.drain(..drop);
@@ -410,5 +412,18 @@ mod tests {
             assert!(out.iter().all(|&s| (s - 0.5).abs() < 1e-4));
         }
         assert_eq!(to_mono(&[1.0, 0.0, 0.5, 0.5], 2), vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn a_window_after_a_long_quiet_shares_nothing_with_the_one_cut_before_it() {
+        let mut segmenter = Segmenter::new();
+        let mut windows = segmenter.push(&tone(12.2, 0.2));
+        assert_eq!(windows.len(), 1);
+        windows.extend(segmenter.push(&silence(6.0)));
+        let before = windows.len();
+        windows.extend(segmenter.push(&tone(3.0, 0.2)));
+        windows.extend(segmenter.push(&silence(1.5)));
+        assert_eq!(windows.len(), before + 1);
+        assert!(!windows[before].is_cut);
     }
 }

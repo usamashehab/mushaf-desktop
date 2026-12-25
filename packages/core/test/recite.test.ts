@@ -154,6 +154,34 @@ describe('grading a recital', () => {
     expect(notInText(gradeRecital(ayah, heard('الله الصمد قل هو الله أحد')))).toHaveLength(1)
   })
 
+  test('another ayah much like this one shows, though this one is said right after it', () => {
+    const ayah = tokens([113, 1], [113, 1])
+    const said = followStretch(followStretch(NOT_FOLLOWING, 'قل أعوذ برب الناس', ayah), 'قل أعوذ برب الفلق', ayah)
+    expect(recitalOf(said, ayah).extras.flatMap(run => run.words)).toEqual(['الناس'])
+  })
+
+  test('a letter added where two words meet is not passed over', () => {
+    expect(gradeRecital(tokens([112, 1], [112, 1]), heard('قل لهو الله أحد')).grades.slice(0, 2)).not.toContain('ok')
+    expect(gradeRecital(tokens([1, 2], [1, 2]), heard('الحمد لله رب بالعالمين')).grades[3]).not.toBe('ok')
+  })
+
+  test('a long recital that jumps on, or is begun again, is followed as a short one is', () => {
+    const text = tokens([2, 1], [2, 60])
+    const jumped = gradeRecital(text, [...text.slice(0, 110), ...text.slice(235, 280)])
+    expect(jumped.reached).toBe(280)
+    expect(tally(jumped)).toMatchObject({ ok: 155, extra: 0 })
+    const again = gradeRecital(text, [...text.slice(0, 110), ...text.slice(0, 165)])
+    expect(again.reached).toBe(165)
+    expect(tally(again)).toMatchObject({ ok: 165, extra: 0 })
+  })
+
+  test('a window cut from one that held only noise shares nothing with the one before', () => {
+    const text = tokens([30, 6], [30, 7])
+    const [first, second] = [tokens([30, 6], [30, 6]), tokens([30, 7], [30, 7])]
+    const said = [first.join(' '), '… والمؤمنين', `… ${second.join(' ')}`].reduce((following, one) => followStretch(following, one, text), NOT_FOLLOWING)
+    expect(tally(recitalOf(said, text))).toMatchObject({ ok: text.length, missed: 0 })
+  })
+
   test('the same word ends an ayah and begins the next: said twice, across a pause, both are right', () => {
     const text = tokens([30, 6], [30, 7])
     const [first, second] = [tokens([30, 6], [30, 6]), tokens([30, 7], [30, 7])]

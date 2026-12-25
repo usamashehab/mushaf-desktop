@@ -65,7 +65,9 @@ export function placeAt(view: HTMLElement, point?: { x: number; y: number }): Pl
 
     return point !== undefined && point.x >= left && point.x <= right
   }
-  const scroller = scrollersIn(view).find(one => (point ? isUnder(one) : one.scrollTop > 2)) ?? (point ? view : undefined)
+  // Of two pages facing, the one the point is over.
+  const page = [...view.querySelectorAll<HTMLElement>('.book-slot .mushaf-page')].find(isUnder)
+  const scroller = point ? (page?.querySelector<HTMLElement>('.mushaf-lines.is-scrolling') ?? view) : scrollersIn(view).find(one => one.scrollTop > 2)
   if (!scroller) {
     return undefined
   }
@@ -74,7 +76,7 @@ export function placeAt(view: HTMLElement, point?: { x: number; y: number }): Pl
   let nearest: Place | undefined
   let least = Infinity
   for (const word of view.querySelectorAll<HTMLElement>('.book-slot .mushaf-word[data-word]')) {
-    if (scrollerOf(word, view) !== scroller) {
+    if (page ? !page.contains(word) : scrollerOf(word, view) !== scroller) {
       continue
     }
     const box = word.getBoundingClientRect()

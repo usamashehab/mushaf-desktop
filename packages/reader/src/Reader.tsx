@@ -336,10 +336,14 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     setActive(undefined)
     setPicked(undefined)
   }
+  /** An ayah being recited has no menu: it is not to be copied, or read in its tafsir. */
+  const isRecited = (ayah: AyahRef) => {
+    const { range, isBusy } = recite
+
+    return isBusy && range !== undefined && ayah.surah === range.surah && ayah.ayah >= range.from && ayah.ayah <= range.to
+  }
   const pick = (ayah: AyahRef, page: number, x: number, y: number) => {
-    // An ayah being recited is not to be copied, or read in its tafsir.
-    const { range } = recite
-    if (recite.isBusy && range && ayah.surah === range.surah && ayah.ayah >= range.from && ayah.ayah <= range.to) {
+    if (isRecited(ayah)) {
       return
     }
     setActive(ayah)
@@ -480,7 +484,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   }
   const openMenu = () => {
     const word = active && viewRef.current?.querySelector(`.book-slot [data-ayah="${active.surah}:${active.ayah}"]`)
-    if (active && word) {
+    if (active && word && !isRecited(active)) {
       const box = word.getBoundingClientRect()
       setPicked({ ayah: active, page: pageOfAyah(data.meta, active) ?? settings.page, x: box.left + box.width / 2, y: box.bottom, isByKey: true })
     }

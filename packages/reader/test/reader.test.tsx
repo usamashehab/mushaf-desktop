@@ -1291,6 +1291,9 @@ describe('reciting from memory', () => {
     // An ayah being recited has no menu to copy it from.
     fireEvent.click(wordsOf('67:2')[3] as HTMLElement)
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
   test('without a mic, the reciter shows each word themself, by the button or by touching its place', async () => {
