@@ -1173,11 +1173,12 @@ describe('reciting from memory', () => {
     expect(review()).not.toHaveTextContent('أصبت هذه المرة')
   })
 
-  test("an ayah's given first word, said wrong, can be set right", async () => {
+  test("an ayah recited again is given no first word: it is said with no help", async () => {
     const { hear } = await reciting({ reciteFirstWords: true })
     hear('كتاب الذي بيده الملك وهو على كل شيء قدير')
     fireEvent.click(await screen.findByRole('button', { name: 'أعد تسميع الآية' }))
     await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    expect(wordsOf('67:1')[0]).toHaveClass('is-recite-hidden')
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
     await waitFor(() => expect(review()).toHaveTextContent('أصبت هذه المرة'))
   })
@@ -1229,9 +1230,8 @@ describe('reciting from memory', () => {
     bridge.start.mockImplementation(() => new Promise<void>(() => {}))
     fireEvent.click(again)
     await waitFor(() => expect(dock()).toHaveTextContent('انتظر'))
-    // The key for the review does nothing while the mic is wanted.
+    // The key gives it up, as the button does.
     fireEvent.keyDown(window, { key: 'r' })
-    fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
     await waitFor(() => expect(review()).toHaveTextContent('سُمع: وخلق'))
     expect(review()).toHaveTextContent('خطأ ١')
   })
@@ -1268,6 +1268,29 @@ describe('reciting from memory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'الكلمة التالية' }))
     expect(wordsOf('67:1')[0]).toHaveClass('is-recite-shown')
     expect(wordsOf('67:1')[1]).toHaveClass('is-recite-next')
+  })
+
+  test('the R key gives up a mic still opening, and what it says after is not of the practice begun since', async () => {
+    const { bridge, fail, hear } = fakeRecite()
+    let open = () => {}
+    bridge.start.mockImplementation(() => new Promise<void>(resolve => (open = resolve)))
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+    fireEvent.keyDown(window, { key: 'r' })
+    expect(screen.queryByRole('region', { name: 'التسميع' })).not.toBeInTheDocument()
+    await reciteFrom('67:1')
+    fireEvent.click(screen.getByRole('button', { name: 'راجع بلا ميكروفون' }))
+    await waitFor(() => expect(dock()).toHaveTextContent('اضغط لتظهر الكلمة التالية'))
+    await act(async () => open())
+    hear('تبارك الذي')
+    fail('closed')
+    expect(dock()).toHaveTextContent('اضغط لتظهر الكلمة التالية')
+    expect(wordsOf('67:1')[0]).toHaveClass('is-recite-hidden')
+    // An ayah being recited has no menu to copy it from.
+    fireEvent.click(wordsOf('67:2')[3] as HTMLElement)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
   test('without a mic, the reciter shows each word themself, by the button or by touching its place', async () => {

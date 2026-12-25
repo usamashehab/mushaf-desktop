@@ -211,7 +211,7 @@ them, and show each word when you need it. It needs no download, and works in th
 
 Pause between ayahs as you normally would: each pause sends what you just recited to be
 checked. The first time, the app downloads the recitation model once: 167 MB, and 88 MB more on an iPhone 11 or its like. After that
-it runs offline, and your voice is never recorded or sent anywhere. It checks the words
+it runs offline, and your voice is never kept or sent anywhere. It checks the words
 only, not tajweed or harakat. The isti'adha and basmala before you start are ignored.
 
 Type in the search box to search the

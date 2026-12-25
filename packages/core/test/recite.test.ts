@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, test } from 'vitest'
 
-import { afterLast, afterSettled, followSoFar, followStretch, gradeRecital, NOT_FOLLOWING, recitalOf, hearAgain, hearingSoFar, isNoise, NO_HEARING, notInText, positionsOf, withStart, reciteIndex, reciteTokens, tally, withDoubts, withoutFormulas, type PackLayout, type SearchText } from '../src/index.ts'
+import { afterLast, afterSettled, followSoFar, followStretch, gradeRecital, NOT_FOLLOWING, recitalOf, hearAgain, hearingSoFar, isNoise, NO_HEARING, notInText, positionsOf, withStart, reciteIndex, reciteTokens, tally, withoutFormulas, type PackLayout, type SearchText } from '../src/index.ts'
 
 const read = <T>(path: string) => JSON.parse(readFileSync(new URL(`../../../data/${path}`, import.meta.url), 'utf8')) as T
 const searchText = read<SearchText>('search-text.json')
@@ -98,17 +98,19 @@ describe('grading a recital', () => {
     expect(withoutFormulas(heard('بسم الله الرحمن الرحيم الحمد لله رب العالمين'), fatihah)).toEqual(fatihah)
   })
 
-  test('said fast: a long vowel the model leaves out, or two words run together, is still right', () => {
+  test('said fast: words parted otherwise are right; with a letter lost, unclear, never right and never a mistake', () => {
     const fatihah = tokens([1, 1], [1, 7])
     // As the model wrote a fast reciter, in the app's log.
     const recital = gradeRecital(fatihah, heard('بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحم مالك يوم الدنيك نعبد وإياك نستعين'))
-    expect(recital.grades.slice(0, recital.reached).every(grade => grade === 'ok')).toBe(true)
     expect(recital.reached).toBe(fatihah.indexOf('نستعين') + 1)
+    // "الرحم", and "الدنيك" for "الدين إياك".
+    expect(tally(recital)).toMatchObject({ ok: recital.reached - 3, unclear: 3, wrong: 0, missed: 0, extra: 0 })
+    expect(recital.grades[fatihah.indexOf('نستعين')]).toBe('ok')
 
     // As the model wrote another fast reciter: words regrouped, a letter said once where two meet.
     const regrouped = gradeRecital(fatihah, heard('بسم الله الرحمن الرحيم الحمد لله رب العالم من الرحمن الرحيم ما لكيوم الدنيا كنعبد وإياك نستعينه دنى الصراط المستقيم'))
-    // "دنى" for the end of "اهدنا" is a letter changed, not left out: those two are not clear.
-    expect(tally(regrouped)).toMatchObject({ ok: regrouped.reached - 2, unclear: 2, wrong: 0, missed: 0 })
+    expect(tally(regrouped)).toMatchObject({ wrong: 0, missed: 0 })
+    expect(regrouped.grades.slice(fatihah.indexOf('مالك'), fatihah.indexOf('مالك') + 4)).toEqual(['ok', 'ok', 'unclear', 'unclear'])
     expect(regrouped.reached).toBe(fatihah.indexOf('المستقيم') + 1)
 
     // One word heard as two.
@@ -123,18 +125,69 @@ describe('grading a recital', () => {
     expect(longer.heardAs[3]).toBe('المالك')
 
     const fought = ['قاتلوا', 'الذين', 'لا', 'يومنون']
-    const shorter = withDoubts(gradeRecital(fought, heard('قتلوا الذين لا يؤمنون')), index.hasWord)
+    const shorter = gradeRecital(fought, heard('قتلوا الذين لا يؤمنون'))
     expect(shorter.grades).toEqual(['unclear', 'ok', 'ok', 'ok'])
     expect(shorter.heardAs[0]).toBe('قتلوا')
     const fatihah = tokens([1, 1], [1, 7])
-    const fast = withDoubts(gradeRecital(fatihah, heard('بسم الله الرحمن الرحم')), index.hasWord)
-    expect(fast.grades.slice(0, 4)).toEqual(['ok', 'ok', 'ok', 'ok'])
-    expect(fast.heardAs[3]).toBeUndefined()
+    const fast = gradeRecital(fatihah, heard('بسم الله الرحمن الرحم'))
+    expect(fast.grades.slice(0, 4)).toEqual(['ok', 'ok', 'ok', 'unclear'])
+    // One letter of two alike makes another word: "إله" is not "الله", though words around it are.
+    expect(gradeRecital(['لا', 'اله', 'الا', 'الله'], heard('لا إله إلا إله')).grades[3]).not.toBe('ok')
+  })
+
+  test('a word left out is missed, though the words around it hold its letters', () => {
+    const ayah = tokens([2, 37], [2, 37])
+    const at = ayah.indexOf('هو')
+    const recital = gradeRecital(ayah, ayah.filter((_, i) => i !== at))
+    expect(recital.grades[at]).toBe('missed')
+    expect(tally(recital)).toMatchObject({ ok: ayah.length - 1, missed: 1, wrong: 0 })
+  })
+
+  test('a word the model was not sure of is not right, though it is the one', () => {
+    const recital = gradeRecital(tokens([112, 1], [112, 1]), heard('قل هو الله أحد؟'))
+    expect(recital.grades).toEqual(['ok', 'ok', 'ok', 'unclear'])
+  })
+
+  test('another ayah that shares a word with this one shows all the same', () => {
+    const ayah = tokens([112, 1], [112, 1])
+    expect(notInText(gradeRecital(ayah, heard('الله الصمد')))).toHaveLength(1)
+    expect(notInText(gradeRecital(ayah, heard('الله الصمد قل هو الله أحد')))).toHaveLength(1)
+  })
+
+  test('the same word ends an ayah and begins the next: said twice, across a pause, both are right', () => {
+    const text = tokens([30, 6], [30, 7])
+    const [first, second] = [tokens([30, 6], [30, 6]), tokens([30, 7], [30, 7])]
+    const paused = followStretch(followStretch(NOT_FOLLOWING, first.join(' '), text), second.join(' '), text)
+    expect(tally(recitalOf(paused, text))).toMatchObject({ ok: text.length, missed: 0 })
+    // Cut with no pause between, the second stretch begins with the end of the first, heard again.
+    const cut = followStretch(followStretch(NOT_FOLLOWING, first.join(' '), text), `… ${second.join(' ')}`, text)
+    expect(tally(recitalOf(cut, text))).toMatchObject({ ok: text.length - 1, missed: 1 })
+  })
+
+  test('a long recital is followed as it goes, each mistake where it was made, in no more time than a short one', () => {
+    const text = tokens([2, 1], [2, 286])
+    const said = [...text]
+    said[500] = 'زيتون'
+    said[2500] = 'قنطرة'
+    said.splice(4000, 1)
+    const started = performance.now()
+    for (let n = 5800; n <= 5820; n++) {
+      gradeRecital(text, said.slice(0, n))
+    }
+    expect(performance.now() - started).toBeLessThan(5000)
+    const recital = gradeRecital(text, said)
+    expect(recital.reached).toBe(text.length)
+    expect(recital.grades.flatMap((grade, i) => (grade === 'ok' ? [] : [i]))).toEqual([500, 2500, 4000])
+    // What was heard before it changes, and so do its grades.
+    expect(gradeRecital(text, text).grades.every(grade => grade === 'ok')).toBe(true)
   })
 
   test('another ayah of one word, said in place of the text, is not taken for a noise', () => {
     const ayah = tokens([67, 1], [67, 1])
     expect(recitalOf(followStretch(NOT_FOLLOWING, 'مدهامتان', ayah), ayah).extras.length + recitalOf(followStretch(NOT_FOLLOWING, 'مدهامتان', ayah), ayah).reached).toBeGreaterThan(0)
+    for (const said of ['والعصر', 'طه', 'حم']) {
+      expect(notInText(recitalOf(followStretch(NOT_FOLLOWING, said, ayah), ayah))).toHaveLength(1)
+    }
     expect(recitalOf(followStretch(NOT_FOLLOWING, 'والمؤمنين', ayah), ayah)).toMatchObject({ extras: [], reached: 0 })
   })
 
@@ -372,6 +425,6 @@ describe('stretches heard one after another', () => {
     expect(recitalOf(guessed, text).grades[next + 1]).toBeUndefined()
     // Heard surely, or with words after it, it shows.
     expect(recitalOf(followSoFar(guessed, 'الذي خلق', text), text).grades.slice(next, next + 2)).toEqual(['ok', 'ok'])
-    expect(recitalOf(followSoFar(guessed, 'الذي خلق؟ الموت', text), text).grades.slice(next, next + 3)).toEqual(['ok', 'ok', 'ok'])
+    expect(recitalOf(followSoFar(guessed, 'الذي خلق؟ الموت', text), text).grades.slice(next, next + 3)).toEqual(['ok', 'unclear', 'ok'])
   })
 })

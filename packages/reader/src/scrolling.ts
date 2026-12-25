@@ -58,17 +58,25 @@ export interface Place {
   at: number
 }
 
-/** The word nearest a height on the screen, or, given none, the one in the middle of text scrolled down. */
-export function placeAt(view: HTMLElement, y?: number): Place | undefined {
-  const scroller = scrollersIn(view).find(one => y !== undefined || one.scrollTop > 2)
+/** The word nearest a point on the screen, in the page there, or, given none, the one in the middle of text scrolled down. */
+export function placeAt(view: HTMLElement, point?: { x: number; y: number }): Place | undefined {
+  const isUnder = (one: HTMLElement) => {
+    const { left, right } = one.getBoundingClientRect()
+
+    return point !== undefined && point.x >= left && point.x <= right
+  }
+  const scroller = scrollersIn(view).find(one => (point ? isUnder(one) : one.scrollTop > 2)) ?? (point ? view : undefined)
   if (!scroller) {
     return undefined
   }
   const { top, height } = sightOf(scroller)
-  const target = y ?? top + height / 2
+  const target = point?.y ?? top + height / 2
   let nearest: Place | undefined
   let least = Infinity
   for (const word of view.querySelectorAll<HTMLElement>('.book-slot .mushaf-word[data-word]')) {
+    if (scrollerOf(word, view) !== scroller) {
+      continue
+    }
     const box = word.getBoundingClientRect()
     const away = Math.abs((box.top + box.bottom) / 2 - target)
     if (away < least && height > 0) {

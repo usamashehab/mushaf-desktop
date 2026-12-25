@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use futures_util::{stream, StreamExt};
+use futures_util::{stream, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::http::{header, Request, Response, StatusCode};
@@ -107,6 +107,8 @@ pub async fn download_fonts<R: Runtime>(app: AppHandle<R>, files: Vec<FontFile>)
     let bytes = Arc::new(AtomicU64::new(0));
     let client = reqwest::Client::builder()
         .user_agent(concat!("mushaf-desktop/", env!("CARGO_PKG_VERSION")))
+        // With no way to the internet, say so soon, rather than wait at nothing.
+        .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|error| error.to_string())?;
@@ -117,7 +119,8 @@ pub async fn download_fonts<R: Runtime>(app: AppHandle<R>, files: Vec<FontFile>)
     }
     let _ = app.emit("fonts-progress", Progress { done: 0, total, bytes: 0, total_bytes });
 
-    let failures: Vec<String> = stream::iter(todo)
+    // The first that can't be had ends it: the rest would each fail as slowly.
+    stream::iter(todo)
         .map(|file| {
             let (app, dir, client, done, bytes) = (app.clone(), dir.clone(), client.clone(), done.clone(), bytes.clone());
             async move {
@@ -140,15 +143,8 @@ pub async fn download_fonts<R: Runtime>(app: AppHandle<R>, files: Vec<FontFile>)
             }
         })
         .buffer_unordered(8)
-        .filter_map(|result| async move { result.err() })
-        .collect()
-        .await;
-
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("{} font(s) could not be downloaded: {}", failures.len(), failures.join("; ")))
-    }
+        .try_collect::<()>()
+        .await
 }
 
 fn respond(status: StatusCode, content_type: &str, body: Vec<u8>) -> Response<Vec<u8>> {

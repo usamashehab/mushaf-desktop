@@ -121,7 +121,7 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, sca
       return
     }
     const words = [...event.currentTarget.querySelectorAll<HTMLElement>('.mushaf-word')]
-      .filter(word => selection.containsNode(word, true))
+      .filter(word => selection.containsNode(word, true) && !word.classList.contains('is-recite-hidden'))
       .map(word => word.dataset['text'] ?? '')
     if (words.length > 0) {
       event.clipboardData.setData('text/plain', words.join(' '))
@@ -210,8 +210,10 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, sca
 
   const text = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (ready && opensAtEnd && text.current) {
-      text.current.scrollTop = text.current.scrollHeight
+    // Turned back to: its end, where the text scrolls in its frame or the page in the view.
+    const scroller = isTall ? text.current?.closest('.view') : text.current
+    if (ready && opensAtEnd && scroller) {
+      scroller.scrollTop = scroller.scrollHeight
     }
   }, [ready])
 

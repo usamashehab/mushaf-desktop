@@ -261,6 +261,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
       return
     }
     setActive(place)
+    setTarget(place)
     toast(t.continueFrom(t.ayahOf(surahName(place.surah), n(place.ayah))))
   }, [settings, data.meta, openAt, toast, t, n, surahName, isPhone, pages, view.width])
 
@@ -336,6 +337,11 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     setPicked(undefined)
   }
   const pick = (ayah: AyahRef, page: number, x: number, y: number) => {
+    // An ayah being recited is not to be copied, or read in its tafsir.
+    const { range } = recite
+    if (recite.isBusy && range && ayah.surah === range.surah && ayah.ayah >= range.from && ayah.ayah <= range.to) {
+      return
+    }
     setActive(ayah)
     setPicked({ ayah, page, x, y })
     update(current => ({ ...current, lastAyah: ayah }))
@@ -400,8 +406,8 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
   }
   useEffect(() => () => clearTimeout(noting.current), [])
   usePinch(viewRef, settings.zoom, {
-    onStart: y => {
-      pinched.current = viewRef.current ? placeAt(viewRef.current, y) : undefined
+    onStart: point => {
+      pinched.current = viewRef.current ? placeAt(viewRef.current, point) : undefined
     },
     onZoom: zoom => update(current => (current.zoom === zoom ? current : { ...current, zoom })),
     onEnd: () => {
@@ -521,7 +527,9 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
     recite.start(range, isQuiet)
   }
   const toggleReciting = () => {
-    if (recite.isBusy) {
+    if (recite.phase === 'starting') {
+      recite.cancel()
+    } else if (recite.isBusy) {
       recite.stop()
     } else if (panel === 'recite') {
       setPanel(undefined)
@@ -938,9 +946,7 @@ export function Reader({ data, platform, settings: stored, openAt, banner, onNav
                   }
                 : undefined
             }
-            onRecite={
-canPractise && !recite.isBusy ? () => setUpReciting(picked.ayah) : undefined
-            }
+            onRecite={canPractise && !recite.isBusy ? () => setUpReciting(picked.ayah) : undefined}
           />
         ) : null}
         <Toasts toasts={toasts} onDone={id => setToasts(current => current.filter(one => one.id !== id))} />

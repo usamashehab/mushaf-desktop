@@ -241,7 +241,7 @@ const PINCH_STEP = 0.05
  * the text's size as they go, the words between them kept there: `onStart` and `onZoom` are
  * told how far down the screen that is.
  */
-export function usePinch(target: RefObject<HTMLElement | null>, zoom: number, { onStart, onZoom, onEnd }: { onStart: (y: number) => void; onZoom: (zoom: number) => void; onEnd: () => void }) {
+export function usePinch(target: RefObject<HTMLElement | null>, zoom: number, { onStart, onZoom, onEnd }: { onStart: (point: { x: number; y: number }) => void; onZoom: (zoom: number) => void; onEnd: () => void }) {
   const latest = useRef({ zoom, onStart, onZoom, onEnd })
   latest.current = { zoom, onStart, onZoom, onEnd }
   useEffect(() => {
@@ -293,7 +293,7 @@ export function usePinch(target: RefObject<HTMLElement | null>, zoom: number, { 
         one.addEventListener('touchcancel', end)
       }
       pinch = { apart: spread(event.touches), from: latest.current.zoom, to: latest.current.zoom, touched }
-      latest.current.onStart((a.clientY + b.clientY) / 2)
+      latest.current.onStart({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 })
     }
     // The wheel sends many small steps: they are added up between two sizes.
     let wheeled = 0
@@ -304,7 +304,7 @@ export function usePinch(target: RefObject<HTMLElement | null>, zoom: number, { 
       event.preventDefault()
       if (resting === undefined) {
         wheeled = latest.current.zoom
-        latest.current.onStart(event.clientY)
+        latest.current.onStart({ x: event.clientX, y: event.clientY })
       }
       clearTimeout(resting)
       resting = setTimeout(() => {

@@ -18,7 +18,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
-use segment::{halves, level, to_mono, Resampler, Segmenter, RATE};
+use segment::{halves, level, to_mono, Resampler, Segmenter, Window, RATE};
 
 /// A segment the model thinks more likely silence than speech is left out.
 const NO_SPEECH: f32 = 0.6;
@@ -30,6 +30,9 @@ const MIN_CONFIDENCE: f32 = 0.6;
 /// marked with `UNSURE` after it, and the page does not count it a mistake.
 const SURE: f32 = 0.8;
 const UNSURE: char = '؟';
+/// Before what was heard of a window cut from the last without a pause: it begins with the
+/// end of that one, heard again.
+const CUT: char = '…';
 /// How often the mic's level is told: 16 kHz samples.
 const LEVEL_EVERY: usize = RATE as usize / 12;
 /// How often what is being said is heard early, before the pause that ends it: three
@@ -396,6 +399,15 @@ impl Listening {
         }
     }
 
+    /// What was heard, told with whether its window begins with the end of the last.
+    fn told(is_cut: bool, text: String) -> String {
+        if is_cut { format!("{CUT} {text}") } else { text }
+    }
+
+    fn stretch(&mut self, window: &Window, hear: &mut Hear) -> Result<Told, String> {
+        Ok(Told::Stretch(Self::told(window.is_cut, self.hear_ended(&window.sound, hear)?)))
+    }
+
     /// 16 kHz sound in; what to tell the page out.
     fn push(&mut self, samples: &[f32], hear: &mut Hear) -> Result<Vec<Told>, String> {
         self.since_early += samples.len();
@@ -403,14 +415,14 @@ impl Listening {
         let mut told = Vec::new();
         if !windows.is_empty() {
             for window in windows {
-                told.push(Told::Stretch(self.hear_ended(&window, hear)?));
+                told.push(self.stretch(&window, hear)?);
             }
             self.since_early = 0;
         } else if let Some(window) = self.segmenter.hushed() {
             if self.ahead.as_ref().is_none_or(|(ahead, _)| ahead != window) {
                 let window = window.to_vec();
                 let text = Self::hear_window(&window, hear)?;
-                told.push(Told::SoFar(text.clone()));
+                told.push(Told::SoFar(Self::told(self.segmenter.is_cut(), text.clone())));
                 self.ahead = Some((window, text));
                 self.since_early = 0;
             }
@@ -418,7 +430,7 @@ impl Listening {
             if let Some(so_far) = self.segmenter.current() {
                 self.since_early = 0;
                 let started = std::time::Instant::now();
-                told.push(Told::SoFar(hear(so_far, Care::Quick)?));
+                told.push(Told::SoFar(Self::told(self.segmenter.is_cut(), hear(so_far, Care::Quick)?)));
                 // On a computer slow enough that hearing takes a good part of the wait, less often.
                 let took = (started.elapsed().as_secs_f32() * RATE as f32) as usize;
                 self.early_every = EARLY_EVERY.max(took * 2);
@@ -430,7 +442,7 @@ impl Listening {
     /// The reciter has stopped: what is left, heard.
     fn finish(&mut self, hear: &mut Hear) -> Result<Vec<Told>, String> {
         Ok(match self.segmenter.finish() {
-            Some(window) => vec![Told::Stretch(self.hear_ended(&window, hear)?)],
+            Some(window) => vec![self.stretch(&window, hear)?],
             None => Vec::new(),
         })
     }
@@ -754,16 +766,16 @@ mod recital {
         windows.extend(segmenter.finish());
         // With WHOLE, the recording is one window, as the app cut it (from RECITE_DUMP).
         if std::env::var_os("WHOLE").is_some() {
-            windows = vec![samples.clone()];
+            windows = vec![Window { sound: samples.clone(), is_cut: false }];
         }
         for window in &windows {
-            println!("sent: {}", hear(&model, window, Care::Careful).expect("heard"));
+            println!("sent: {}", hear(&model, &window.sound, Care::Careful).expect("heard"));
             for care in [Care::Quick, Care::Careful] {
                 let started = std::time::Instant::now();
-                let said = transcribe(&model, window, care).expect("heard");
+                let said = transcribe(&model, &window.sound, care).expect("heard");
                 let took = started.elapsed().as_secs_f32();
                 if said.is_empty() {
-                    println!("{:5.1}s {care:7} in {took:4.2}s  (nothing)", window.len() as f32 / RATE as f32, care = if care == Care::Quick { "quick" } else { "careful" });
+                    println!("{:5.1}s {care:7} in {took:4.2}s  (nothing)", window.sound.len() as f32 / RATE as f32, care = if care == Care::Quick { "quick" } else { "careful" });
                 }
                 for said in said {
                     let kind = if care == Care::Quick { "quick" } else { "careful" };
@@ -773,7 +785,7 @@ mod recital {
                     }
                     println!(
                         "{:5.1}s {kind:7} in {took:4.2}s  p={:.2} ns={:.2}: {}",
-                        window.len() as f32 / RATE as f32,
+                        window.sound.len() as f32 / RATE as f32,
                         said.confidence,
                         said.no_speech,
                         said.text

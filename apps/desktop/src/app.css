@@ -6,7 +6,7 @@ body,
 }
 
 body {
-  background: #ece7dc;
+  background: #e9ede6;
   font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif;
   overscroll-behavior: none;
   /* A pinch would zoom the controls with the page. */
@@ -33,8 +33,8 @@ textarea,
   height: 100%;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at 50% 30%, #f6f2e8, #ece7dc 70%);
-  color: #1c1a16;
+  background: #e9ede6;
+  color: #152f27;
 }
 
 .setup-card {
@@ -42,15 +42,15 @@ textarea,
   width: min(504px, calc(100vw - 32px));
   padding: 36px 32px 28px;
   border-radius: 20px;
-  background: #fffdf7;
-  box-shadow: 0 1px 2px rgba(60, 45, 20, 0.06), 0 12px 40px rgba(60, 45, 20, 0.12);
+  background: #fffefa;
+  box-shadow: 0 2px 5px rgb(0 0 0 / 4%), 0 7px 22px rgb(0 0 0 / 7%);
   text-align: center;
 }
 
 .setup-star {
   width: 56px;
   height: 56px;
-  fill: #1f6b53;
+  fill: #00654b;
 }
 
 .setup h1 {
@@ -60,14 +60,14 @@ textarea,
 
 .setup p {
   margin: 0 0 22px;
-  color: #6f6858;
+  color: #465e54;
   line-height: 1.8;
 }
 
 .setup-bar {
   height: 8px;
   border-radius: 4px;
-  background: #ece6d8;
+  background: #d5ede0;
   overflow: hidden;
 }
 
@@ -75,7 +75,7 @@ textarea,
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: linear-gradient(90deg, #1f6b53, #3a9474);
+  background: #00654b;
   transition: width 200ms;
   margin-inline-start: auto;
 }
@@ -85,7 +85,7 @@ textarea,
   justify-content: space-between;
   margin-top: 10px;
   font-size: 13px;
-  color: #6f6858;
+  color: #465e54;
   font-variant-numeric: tabular-nums;
 }
 
@@ -93,19 +93,19 @@ textarea,
   margin-top: 20px;
   padding: 14px;
   border-radius: 12px;
-  background: #fbefe9;
+  background: #faeef0;
 }
 
 .setup-error p {
   margin-bottom: 8px;
-  color: #8a3b24;
+  color: #a52442;
 }
 
 .setup-error code {
   display: block;
   margin-bottom: 12px;
   font-size: 11px;
-  color: #8a3b24;
+  color: #a52442;
   word-break: break-word;
 }
 
@@ -113,7 +113,7 @@ textarea,
   padding: 8px 18px;
   border: 0;
   border-radius: 10px;
-  background: #1f6b53;
+  background: #00654b;
   color: #fff;
   font: inherit;
   cursor: pointer;
@@ -121,7 +121,7 @@ textarea,
 
 .boot-error {
   padding: 40px;
-  color: #8a3b24;
+  color: #a52442;
   font-family: system-ui, sans-serif;
 }
 
@@ -129,7 +129,7 @@ textarea,
   display: block;
   margin-bottom: 16px;
   font-size: 12px;
-  color: #8a3b24;
+  color: #a52442;
   word-break: break-word;
 }
 
@@ -137,7 +137,7 @@ textarea,
   padding: 8px 18px;
   border: 0;
   border-radius: 10px;
-  background: #1f6b53;
+  background: #00654b;
   color: #fff;
   font: inherit;
   cursor: pointer;

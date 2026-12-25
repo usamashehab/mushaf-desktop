@@ -114,6 +114,16 @@ pub struct Segmenter {
     quiet_frames: usize,
     /// The room's quiet: the loudness of the quietest frames, lately.
     floor: f32,
+    /// Whether the window being gathered begins with the end of the last one, heard again.
+    is_cut: bool,
+}
+
+/// A window to hear.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Window {
+    pub sound: Vec<f32>,
+    /// Whether it was cut from the last without a pause, and begins with the end of it.
+    pub is_cut: bool,
 }
 
 impl Default for Segmenter {
@@ -131,6 +141,7 @@ impl Segmenter {
             speech_frames: 0,
             quiet_frames: 0,
             floor: 0.0,
+            is_cut: false,
         }
     }
 
@@ -140,7 +151,7 @@ impl Segmenter {
     }
 
     /// Takes 16 kHz sound; gives back the windows it completes.
-    pub fn push(&mut self, samples: &[f32]) -> Vec<Vec<f32>> {
+    pub fn push(&mut self, samples: &[f32]) -> Vec<Window> {
         self.pending.extend_from_slice(samples);
         let mut windows = Vec::new();
         let whole = self.pending.len() / FRAME * FRAME;
@@ -166,16 +177,21 @@ impl Segmenter {
         is_hushed.then(|| &self.buffer[..(self.loudness.len() - self.quiet_frames + MARGIN_FRAMES) * FRAME])
     }
 
+    /// Whether the window being gathered begins with the end of the last one.
+    pub fn is_cut(&self) -> bool {
+        self.is_cut
+    }
+
     /// What is left when the reciter stops, if it holds any speech.
-    pub fn finish(&mut self) -> Option<Vec<f32>> {
+    pub fn finish(&mut self) -> Option<Window> {
         let rest = std::mem::take(&mut self.pending);
         self.buffer.extend_from_slice(&rest);
-        let window = (self.speech_frames >= LAST_SPEECH_FRAMES).then(|| std::mem::take(&mut self.buffer));
+        let window = (self.speech_frames >= LAST_SPEECH_FRAMES).then(|| Window { sound: std::mem::take(&mut self.buffer), is_cut: self.is_cut });
         *self = Self::new();
         window
     }
 
-    fn frame(&mut self, frame: &[f32]) -> Option<Vec<f32>> {
+    fn frame(&mut self, frame: &[f32]) -> Option<Window> {
         let loud = rms(frame);
         let quiet = loud.max(MIN_FLOOR);
         self.floor = if self.floor == 0.0 { quiet } else { quiet.min(self.floor * FLOOR_RISE) };
@@ -224,12 +240,13 @@ impl Segmenter {
     }
 
     /// The window up to frame `at`; the rest starts the next.
-    fn cut(&mut self, at: usize, overlap: usize) -> Vec<f32> {
+    fn cut(&mut self, at: usize, overlap: usize) -> Window {
         let at = at.min(self.loudness.len());
         let from = at.saturating_sub(overlap);
         let rest = self.buffer[from * FRAME..].to_vec();
         self.buffer.truncate(at * FRAME);
-        let window = std::mem::replace(&mut self.buffer, rest);
+        let window = Window { sound: std::mem::replace(&mut self.buffer, rest), is_cut: self.is_cut };
+        self.is_cut = overlap > 0;
         self.loudness.drain(..from);
         let threshold = self.threshold();
         self.speech_frames = self.loudness.iter().filter(|&&loud| loud > threshold).count();
@@ -279,7 +296,7 @@ mod tests {
         let mut windows = segmenter.push(&silence(2.0));
         windows.extend(segmenter.push(&tone(25.0, 0.2)));
         windows.extend(segmenter.push(&silence(1.0)));
-        let heard: f32 = windows.iter().map(|window| seconds(window)).sum();
+        let heard: f32 = windows.iter().map(|window| seconds(&window.sound)).sum();
         assert!(heard >= 24.5, "{heard}");
     }
 
@@ -291,7 +308,7 @@ mod tests {
         windows.extend(segmenter.push(&silence(1.0)));
         assert_eq!(windows.len(), 1);
         // The speech, and a little silence either side: not the 3 s before.
-        assert!((2.0..2.6).contains(&seconds(&windows[0])), "{}", seconds(&windows[0]));
+        assert!((2.0..2.6).contains(&seconds(&windows[0].sound)), "{}", seconds(&windows[0].sound));
         assert!(segmenter.push(&silence(5.0)).is_empty());
         assert!(segmenter.finish().is_none());
     }
@@ -315,7 +332,7 @@ mod tests {
         windows.extend(segmenter.push(&tone(2.0, 0.2)));
         windows.extend(segmenter.push(&silence(1.0)));
         assert_eq!(windows.len(), 1);
-        assert!(seconds(&windows[0]) > 4.0);
+        assert!(seconds(&windows[0].sound) > 4.0);
     }
 
     #[test]
@@ -323,10 +340,11 @@ mod tests {
         let mut segmenter = Segmenter::new();
         let windows = segmenter.push(&tone(40.0, 0.2));
         assert!(windows.len() >= 3, "{}", windows.len());
-        assert!(windows.iter().all(|window| (7.0..=12.0).contains(&seconds(window))));
+        assert!(windows.iter().all(|window| (7.0..=12.0).contains(&seconds(&window.sound))));
         let last = segmenter.finish().expect("the rest is speech");
+        assert!(!windows[0].is_cut && windows[1..].iter().all(|window| window.is_cut) && last.is_cut);
         // Each cut without a pause hears its last second again in the next window.
-        let heard: f32 = windows.iter().map(|window| seconds(window)).sum::<f32>() + seconds(&last);
+        let heard: f32 = windows.iter().map(|window| seconds(&window.sound)).sum::<f32>() + seconds(&last.sound);
         let again = windows.len() as f32 * OVERLAP_FRAMES as f32 * FRAME as f32 / RATE as f32;
         assert!((39.9..40.1).contains(&(heard - again)), "{heard} - {again}");
     }
@@ -352,7 +370,7 @@ mod tests {
         assert!(segmenter.hushed().is_none());
         assert!(segmenter.push(&silence(0.3)).is_empty());
         let hushed = segmenter.hushed().expect("gone quiet").to_vec();
-        assert_eq!(segmenter.push(&silence(0.3)), vec![hushed]);
+        assert_eq!(segmenter.push(&silence(0.3)), vec![Window { sound: hushed, is_cut: false }]);
         assert!(segmenter.hushed().is_none());
     }
 

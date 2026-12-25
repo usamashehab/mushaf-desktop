@@ -29,7 +29,7 @@ import {
   type PracticedWord,
   type Recital,
   type ReciteWord,
-  type WordGrade, withDoubts 
+  type WordGrade,
 } from '@mushaf/core'
 import { Eye, Lightbulb, Mic, MicOff, Square } from 'lucide-react'
 
@@ -115,6 +115,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   const [isQuiet, setIsQuiet] = useState(false)
   // An ayah of the review recited again: how it goes is added to the review, not a new one.
   const isRetry = useRef(false)
+  const [isRetrying, setIsRetrying] = useState(false)
   // The mistakes alerted already, by word; how many alerts so far, and when the last was.
   const alerted = useRef(new Set<number>())
   const [alerts, setAlerts] = useState(0)
@@ -131,10 +132,11 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   const expectedRef = useRef(expected)
   expectedRef.current = expected
   const recital: Recital | undefined = useMemo(
-    () => (range && index ? withDoubts(recitalOf(following, expected), index.hasWord) : undefined),
+    () => (range && index ? recitalOf(following, expected) : undefined),
     [range, index, following, expected],
   )
-  const given = useMemo(() => (showFirstWords ? firstWords(words) : NONE), [showFirstWords, words])
+  // An ayah recited again is to be said with no help: its first word is not given.
+  const given = useMemo(() => (showFirstWords && !isRetrying ? firstWords(words) : NONE), [showFirstWords, isRetrying, words])
 
   const keep = useCallback((next: Following) => {
     followingRef.current = next
@@ -182,7 +184,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       return
     }
     // What the mic of a recital given up still says is not the next one's.
-    const isHeard = () => phaseRef.current === 'listening' || phaseRef.current === 'finishing'
+    const isHeard = () => !quiet.current && (phaseRef.current === 'listening' || phaseRef.current === 'finishing')
     const stops = [
       bridge.onHeard(text => {
         if (!isHeard()) {
@@ -259,6 +261,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
       wakeSound()
       isRetry.current = retry
       setIsQuiet(isAlone)
+      // Before the next drawing: the mic given up may still speak.
+      quiet.current = isAlone
+      setIsRetrying(retry)
       setRange(next)
       setShown(NONE)
       heardRight.current = new Set()
@@ -355,7 +360,6 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     }
     const extras = recital.extras.map(run => run.words.join(' '))
     if (isRetry.current) {
-      // Said right this time, an ayah's first word is right, given or not.
       const outcomes = outcomesOf(words, recital, shown)
       if (recital.reached > 0 || extras.length > 0) {
         setReview(before => {

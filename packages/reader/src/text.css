@@ -59,7 +59,7 @@
   -webkit-text-stroke: 0.028em currentColor;
 }
 
-.reader .mushaf-word.is-recite-hidden {
+.reader[data-weight] .mushaf-word.is-recite-hidden {
   -webkit-text-stroke: 0;
 }
 

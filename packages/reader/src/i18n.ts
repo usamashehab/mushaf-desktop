@@ -1,4 +1,4 @@
-import type { GoToError, Language, ReciterStyle, TafsirId, ThemeChoice, Weight } from '@mushaf/core'
+import type { Language, ReciterStyle, TafsirId, ThemeChoice, Weight } from '@mushaf/core'
 
 /** An Arabic count: one, two, three to ten, and eleven on take different forms. */
 const arCount = (count: number, digits: string, [one, two, few, many]: [string, string, string, string]) =>
@@ -251,13 +251,6 @@ const ar = {
   agentsWorking: (count: string) => `${count} وكلاء يعملون`,
   opensIn: (time: string) => `يُفتح المصحف بعد ${time}`,
   dismiss: 'إخفاء',
-  errors: {
-    empty: 'اكتب صفحة أو آية أو سورة',
-    'no-such-page': 'لا توجد صفحة بهذا الرقم',
-    'no-such-ayah': 'لا توجد آية بهذا الرقم',
-    'no-such-juz': 'لا يوجد جزء بهذا الرقم',
-    'not-understood': 'لم أفهم، جرّب: ٥٠ أو ٢:٢٥٥ أو البقرة',
-  } satisfies Record<GoToError, string>,
 }
 
 export type Strings = typeof ar
@@ -501,13 +494,6 @@ const en: Strings = {
   reciteNotInText: words => `Heard, not in the text here: “${words}”`,
   reciteAyahBegins: word => `Not this ayah. It begins: “${word}”`,
   reciteNextWord: word => `The next word is “${word}”`,
-  errors: {
-    empty: 'Type a page, an ayah or a surah',
-    'no-such-page': 'There is no page with that number',
-    'no-such-ayah': 'There is no ayah with that number',
-    'no-such-juz': 'There is no juz with that number',
-    'not-understood': 'Try 50, 2:255 or Al-Baqarah',
-  },
 }
 
 export const stringsFor = (language: Language): Strings => (language === 'en' ? en : ar)
