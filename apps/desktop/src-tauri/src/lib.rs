@@ -93,6 +93,7 @@ pub fn run() {
             agents::integrations_set,
             recite::model::recite_model,
             recite::model::download_recite_model,
+            recite::recite_warm,
             recite::recite_start,
             recite::recite_stop,
             recite::recite_leave,

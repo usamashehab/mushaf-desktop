@@ -38,6 +38,8 @@ export interface Recital {
   heldAt?: number | undefined
   /** How many expected words are in sight: those reached, or heard further on and not graded yet. */
   inSight?: number
+  /** Of those reached and not graded yet, the ones heard right since, twice over: in sight too. */
+  heardSince?: ReadonlySet<number>
 }
 
 // The vocative written apart in the standard spelling and joined in the Mushaf's:
@@ -255,7 +257,39 @@ function afterIstiadha(heard: string[], expected: string[], skipped: number): nu
   const at = heard.slice(0, NEAR_START).findIndex((_, i) => startsWith(heard, end, i))
   const isText = () => expected.slice(0, skipped + 2 * NEAR_START).some((_, i) => startsWith(expected, end, i))
 
-  return at >= 0 && heard.slice(0, at).every(word => IN_ISTIADHA.has(plain(word))) && !isText() ? at + end.length : 0
+  return at >= 0 && heard.slice(0, at).every(word => IN_ISTIADHA.has(plain(word))) && !isText() ? at + end.length : misheardIstiadha(heard, expected, skipped)
+}
+
+/**
+ * The same, of one with its first word or its last misheard: "بعروف؟ الله من الشيطان الحكيم".
+ * Said before the recital, it is not another text said in its place.
+ */
+function misheardIstiadha(heard: string[], expected: string[], skipped: number): number {
+  const [from, satan] = ISTIADHA.slice(2, 4) as [string, string]
+  const at = heard.slice(0, NEAR_START).findIndex((_, i) => startsWith(heard, [from, satan], i))
+  const before = heard.slice(0, Math.max(at, 0))
+  const others = before.filter(word => !IN_ISTIADHA.has(plain(word)) && plain(word) !== 'الله')
+  const isOne = before.some(word => ['الله', 'بالله'].includes(plain(word))) && others.length <= 1 && others.every(isUnsure)
+  if (at < 0 || !isOne || expected.slice(0, skipped + 2 * NEAR_START).includes(satan)) {
+    return 0
+  }
+  const next = plain(heard[at + 2] ?? '')
+  const isBegun = next === '' || next === BASMALA[0] || next === expected[0] || next === expected[skipped]
+
+  return at + (isBegun ? 2 : 3)
+}
+
+/** How many words from one on are the basmala, though its first was misheard or not heard. */
+function basmalaAt(heard: string[], expected: string[], skipped: number, at: number): number {
+  if (startsWith(heard, BASMALA, at)) {
+    return startsWith(expected, BASMALA) || startsWith(expected, BASMALA, skipped) ? 0 : BASMALA.length
+  }
+  const rest = BASMALA.slice(1)
+  if (expected.slice(0, skipped + 2 * NEAR_START).some((_, i) => startsWith(expected, rest.slice(1), i))) {
+    return 0
+  }
+
+  return startsWith(heard, rest, at) ? rest.length : isUnsure(heard[at] ?? '') && startsWith(heard, rest, at + 1) ? BASMALA.length : 0
 }
 
 /**
@@ -264,10 +298,8 @@ function afterIstiadha(heard: string[], expected: string[], skipped: number): nu
  * the reciter need not say), "صدق الله العظيم" after.
  */
 export function withoutFormulas(heard: string[], expected: string[], skipped = 0): string[] {
-  let start = afterIstiadha(heard, expected, skipped)
-  if (startsWith(heard, BASMALA, start) && !startsWith(expected, BASMALA) && !startsWith(expected, BASMALA, skipped)) {
-    start += BASMALA.length
-  }
+  const said = afterIstiadha(heard, expected, skipped)
+  const start = said + basmalaAt(heard, expected, skipped, said)
   const end = heard.length - SADAQA.length >= start && startsWith(heard, SADAQA, heard.length - SADAQA.length) ? heard.length - SADAQA.length : heard.length
 
   return heard.slice(start, end)
@@ -1162,6 +1194,9 @@ export interface Following {
   stops: number
   /** How far the last hearing of the stretch going on came in the text, on its own. */
   alone: number
+  /** The words it had right, and those the one before it had right too. */
+  rightAlone: ReadonlySet<number>
+  heardSince: ReadonlySet<number>
   /** How far the words heard are in sight, though not all are settled: no grade is taken from it. */
   inSight: number
 }
@@ -1180,6 +1215,8 @@ export const NOT_FOLLOWING: Following = {
   isPast: false,
   stops: 0,
   alone: 0,
+  rightAlone: new Set(),
+  heardSince: new Set(),
   inSight: 0,
 }
 
@@ -1539,9 +1576,12 @@ export function followSoFar(following: Following, text: string, expected: string
   // A word heard wrong while it was half said can be settled so, and hold back all that is
   // said after it until the pause. Where this hearing and the last, each on its own, came
   // further in the text, so far the words are in sight: to see only, and graded at the pause.
-  const alone = following.from + saidOf(next, words, expected, isFree, after).length
+  const said = saidOf(next, words, expected, isFree, after)
+  const alone = following.from + said.length
+  const rightAlone = new Set(said.flatMap(({ grade }, i) => (grade === 'ok' ? [following.from + i] : [])))
+  const heardSince = new Set([...rightAlone].filter(at => following.rightAlone.has(at)))
 
-  return { ...next, alone, inSight: Math.min(alone, following.alone) }
+  return { ...next, alone, rightAlone, heardSince, inSight: Math.min(alone, following.alone) }
 }
 
 /**
@@ -1621,7 +1661,7 @@ export function followStretch(following: Following, text: string, expected: stri
   const gap = quick.findIndex(grade => !isSaid(grade))
   const passed = quick.slice(0, gap < 0 ? undefined : gap).flatMap((grade, i) => (grade === 'ok' ? [following.from + i] : []))
 
-  const held = heldBack({ ...next, passed: new Set([...following.passed, ...passed]), alone: 0 }, expected, isFree, after)
+  const held = heldBack({ ...next, passed: new Set([...following.passed, ...passed]), alone: 0, rightAlone: new Set(), heardSince: new Set() }, expected, isFree, after)
 
   // Cut short of a pause, the stretch may end before words already in sight: the next has them.
   // At a pause, words it has not were not said.
@@ -1644,6 +1684,8 @@ export const followEnd = (following: Following, expected: string[], isFree: IsFr
       isCut: false,
       last: [],
       alone: 0,
+      rightAlone: new Set(),
+      heardSince: new Set(),
       inSight: 0,
     },
     expected,
@@ -1679,10 +1721,10 @@ function saidOf(
     const isSure = grade === 'ok' || (grade === 'unclear' && (i < before.reached || isShortened(heardAs ?? '', expected[at] as string)))
     const isPassed = grade === 'missed' && passed.has(at)
     if (!isSure && !isFree(at) && !isPassed) {
-      if (grade === 'unclear' || !isPast(i)) {
+      if (grade === 'unclear' ? !part.grades.slice(i + 1, part.reached).includes('ok') : !isPast(i)) {
         break
       }
-      // Called a mistake once it is heard carefully: until then it stays hidden, and what follows it shows.
+      // Called a mistake, or unclear, once it is heard carefully: until then it stays hidden, and what follows it shows.
       said.push(i < before.reached ? { grade, heardAs } : { grade: undefined, heardAs: undefined })
       continue
     }
@@ -1727,6 +1769,7 @@ export function recitalOf(following: Following, expected: string[], isFree: IsFr
     extras: [...kept.extras, ...before.extras.map(run => ({ ...run, at: from + run.at }))],
     heldAt: isHeld && inSight === from && !isFree(from) ? from : undefined,
     inSight,
+    heardSince: following.heardSince,
   }
 }
 

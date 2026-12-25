@@ -998,6 +998,23 @@ describe('reciting from memory', () => {
     expect(bridge.chime).not.toHaveBeenCalled()
   })
 
+  test('one word misheard as the ayah goes on hides itself only, and shows once heard right', async () => {
+    const { bridge, hearSoFar } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+    const first = () => wordsOf('67:1').slice(0, 6).map(word => (word.classList.contains('is-recite-ok') ? 'ok' : 'hidden'))
+
+    hearSoFar('تبارك الذي بيدي؟ الملك وهو')
+    hearSoFar('تبارك الذي بيدي؟ الملك وهو على كل')
+    expect(first()).toEqual(['ok', 'ok', 'hidden', 'ok', 'ok', 'ok'])
+    hearSoFar('تبارك الذي بيده الملك وهو على كل شيء')
+    hearSoFar('تبارك الذي بيده الملك وهو على كل شيء')
+    expect(first()).toEqual(['ok', 'ok', 'ok', 'ok', 'ok', 'ok'])
+    expect(document.querySelector('.is-recite-held')).toBeNull()
+  })
+
   test('another ayah said in place of the next stops the recital at its first word, until it is said or shown', async () => {
     const { bridge, hear } = fakeRecite()
     render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)

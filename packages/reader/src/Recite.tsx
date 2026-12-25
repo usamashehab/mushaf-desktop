@@ -272,6 +272,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     try {
       const { ready, size } = (await bridge?.model()) ?? { ready: false, size: 0 }
       setModel(before => ({ isReady: ready, size, progress: before?.progress, hasFailed: false }))
+      if (ready) {
+        bridge?.warm?.()
+      }
     } catch (failure) {
       setError(String(failure))
     }
@@ -594,7 +597,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         // One word of two printed as one: waited at as a whole.
       } else if (at) {
         marks.set(key, { mark: isHelped && at.grade === 'missed' ? 'shown' : at.grade, heard: recital.heardAs[at.index], isHelped })
-      } else if (!marks.has(key) && i >= recital.reached && i < (recital.inSight ?? 0)) {
+      } else if (!marks.has(key) && (recital.heardSince?.has(i) || (i >= recital.reached && i < (recital.inSight ?? 0)))) {
         // Heard, and graded at the pause.
         marks.set(key, { mark: 'ok', isHelped })
       } else if (!marks.has(key)) {

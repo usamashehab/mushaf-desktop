@@ -469,14 +469,18 @@ impl Listening {
 }
 
 /// Hears the recital: sound in, until the mic is gone, what was heard out to the page.
-fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<f32>>, rate: u32, id: u64, mut take: Option<Take>) {
+///
+/// The mic is open before the model is loaded, which takes seconds the first time: what is
+/// said meanwhile is kept, and heard once it is.
+fn listen<R: Runtime>(app: AppHandle<R>, loading: Receiver<Result<Arc<Model>, String>>, sound: Receiver<Vec<f32>>, rate: u32, id: u64, mut take: Option<Take>) {
     let mut resampler = Resampler::new(rate);
     let mut listening = Listening::new();
     let mut resampled = Vec::new();
     let mut meter = Vec::with_capacity(LEVEL_EVERY);
     let mut failure = None;
     let mut recording = recording();
-    let mut hear = |window: &[f32], care: Care| hear(&model, window, care);
+    let mut model: Option<Arc<Model>> = None;
+    let mut unheard: Vec<f32> = Vec::new();
     let recite = app.state::<Recite>();
     let is_leaving = || recite.leaving.load(Ordering::SeqCst);
     // Its sound goes after what an earlier recital of it has: so are its moments told.
@@ -513,7 +517,22 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
                 meter.clear();
             }
         }
-        match listening.push(&resampled, &mut hear) {
+        if is_leaving() {
+            break;
+        }
+        unheard.extend_from_slice(&resampled);
+        if model.is_none() {
+            match loading.try_recv() {
+                Ok(Ok(loaded)) => model = Some(loaded),
+                Ok(Err(error)) => {
+                    failure = Some(error);
+                    break;
+                }
+                Err(_) => continue,
+            }
+        }
+        let Some(model) = &model else { continue };
+        match listening.push(&std::mem::take(&mut unheard), &mut |window: &[f32], care: Care| hear(model, window, care)) {
             Ok(told) => tell(told),
             Err(error) => {
                 failure = Some(error);
@@ -524,11 +543,24 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
             break;
         }
     }
+    // Finished before the model was there: it is waited for, and what was said is heard.
+    if model.is_none() && failure.is_none() && !is_leaving() {
+        match loading.recv() {
+            Ok(Ok(loaded)) => model = Some(loaded),
+            Ok(Err(error)) => failure = Some(error),
+            Err(error) => failure = Some(error.to_string()),
+        }
+    }
     if is_leaving() {
         // iOS refuses the GPU to an app in the background: that is no fault to report.
         failure = None;
-    } else if failure.is_none() {
-        match listening.finish(&mut hear) {
+    } else if let (None, Some(model)) = (&failure, &model) {
+        let mut hear = |window: &[f32], care: Care| hear(model, window, care);
+        let told = listening.push(&unheard, &mut hear).and_then(|mut told| {
+            told.extend(listening.finish(&mut hear)?);
+            Ok(told)
+        });
+        match told {
             Ok(told) => tell(told),
             Err(error) => failure = Some(error),
         }
@@ -554,7 +586,18 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
     }
 }
 
-/// Starts hearing the reciter: loads the model (once), opens the mic. With `keep`, the
+/// Loads the model ahead of a recital, as its panel opens: the first words then show at once.
+#[tauri::command]
+pub async fn recite_warm<R: Runtime>(app: AppHandle<R>) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = load_model(&app, &app.state::<Recite>()) {
+            eprintln!("recite: not ready ahead: {error}");
+        }
+    })
+    .await;
+}
+
+/// Starts hearing the reciter: opens the mic, and loads the model (once) meanwhile. With `keep`, the
 /// sound is kept too, in a recital of its own or at the end of `into`: gives back which.
 #[tauri::command]
 pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Option<String>) -> Result<Option<String>, String> {
@@ -567,11 +610,12 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Optio
         }
         #[cfg(mobile)]
         crate::phone::can_hear()?;
-        // Before the model: its seconds are not spent on a mic that is refused.
         #[cfg(mobile)]
         crate::phone::ask_for_mic(&handle)?;
-        let model = load_model(&handle, &recite)?;
-        // Loading takes seconds, and the app may be left meanwhile: no mic opens behind it.
+        if !model::is_ready(&handle) {
+            return Err("the speech model is not downloaded".to_string());
+        }
+        // The app may be left while the mic is asked for: none opens behind it.
         let has_left = || recite.leaving.load(Ordering::SeqCst);
         if has_left() {
             return Err("the app was left before the mic opened".to_string());
@@ -592,10 +636,16 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Optio
         if has_left() {
             recite_stop(handle.state::<Recite>());
         }
+        let (loaded_tx, loading) = mpsc::channel();
+        let loader = handle.clone();
+        std::thread::Builder::new()
+            .name("recite-load".into())
+            .spawn(move || loaded_tx.send(load_model(&loader, &loader.state::<Recite>())))
+            .map_err(|error| error.to_string())?;
         let worker = handle.clone();
         std::thread::Builder::new()
             .name("recite-hear".into())
-            .spawn(move || listen(worker, model, sound_rx, rate, id, take))
+            .spawn(move || listen(worker, loading, sound_rx, rate, id, take))
             .map_err(|error| error.to_string())?;
         #[cfg(mobile)]
         crate::phone::keep_awake(&handle, true);

@@ -34,6 +34,12 @@ const MIN_SPEECH_RMS: f32 = 0.004;
 /// the long vowels, can go 20 s with no gap quieter than speech: a quiet taken from the
 /// last few seconds then rises to the voice itself, and the recital is taken for silence.
 const FLOOR_RISE: f32 = 1.000_693;
+/// No louder than this (about -42 dBFS) is the room taken to be at first: a reciter already
+/// speaking as the mic opens is not the room.
+const FIRST_FLOOR: f32 = 0.008;
+/// Until the first words are found, this much is kept (12 s): once a gap between words tells
+/// how quiet the room is, what was said before it is found in what is kept.
+const START_FRAMES: usize = 400;
 /// No quieter than this is the room taken to be: digital silence is not a floor.
 const MIN_FLOOR: f32 = 1e-5;
 
@@ -118,6 +124,8 @@ pub struct Segmenter {
     is_cut: bool,
     /// Where in all the sound so far `buffer` begins: samples.
     start: usize,
+    /// Whether the first window is still being gathered.
+    is_first: bool,
 }
 
 /// A window to hear.
@@ -149,6 +157,7 @@ impl Segmenter {
             floor: 0.0,
             is_cut: false,
             start: 0,
+            is_first: true,
         }
     }
 
@@ -201,7 +210,8 @@ impl Segmenter {
     fn frame(&mut self, frame: &[f32]) -> Option<Window> {
         let loud = rms(frame);
         let quiet = loud.max(MIN_FLOOR);
-        self.floor = if self.floor == 0.0 { quiet } else { quiet.min(self.floor * FLOOR_RISE) };
+        let before = self.floor;
+        self.floor = if self.floor == 0.0 { quiet.min(FIRST_FLOOR) } else { quiet.min(self.floor * FLOOR_RISE) };
         let is_speech = loud > self.threshold();
 
         self.buffer.extend_from_slice(frame);
@@ -213,10 +223,19 @@ impl Segmenter {
             self.quiet_frames += 1;
         }
 
+        // The room found quieter than it seemed: what was taken for it may have been speech.
+        if self.is_first && self.floor < before {
+            self.recount();
+        }
         // Nothing said yet: keep only a little silence before the speech to come.
         if self.speech_frames == 0 {
-            self.keep_last(MARGIN_FRAMES);
+            self.keep_last(if self.is_first { START_FRAMES } else { MARGIN_FRAMES });
             return None;
+        }
+        if self.is_first {
+            let threshold = self.threshold();
+            let first = self.loudness.iter().position(|&loud| loud > threshold).unwrap_or(0);
+            self.keep_last(self.loudness.len() - first.saturating_sub(MARGIN_FRAMES));
         }
         if self.quiet_frames >= PAUSE_FRAMES {
             if self.speech_frames >= MIN_SPEECH_FRAMES {
@@ -256,13 +275,19 @@ impl Segmenter {
         self.start += from * FRAME;
         self.is_cut = overlap > 0;
         self.loudness.drain(..from);
-        let threshold = self.threshold();
-        self.speech_frames = self.loudness.iter().filter(|&&loud| loud > threshold).count();
-        self.quiet_frames = self.loudness.iter().rev().take_while(|&&loud| loud <= threshold).count();
+        self.is_first = false;
+        self.recount();
         if self.speech_frames == 0 {
             self.keep_last(MARGIN_FRAMES);
         }
         window
+    }
+
+    /// Which frames are speech, over the room's quiet as it is now known.
+    fn recount(&mut self) {
+        let threshold = self.threshold();
+        self.speech_frames = self.loudness.iter().filter(|&&loud| loud > threshold).count();
+        self.quiet_frames = self.loudness.iter().rev().take_while(|&&loud| loud <= threshold).count();
     }
 
     /// Nothing is being said: only a little of the quiet is kept, and none of the last window's end.
@@ -322,6 +347,20 @@ mod tests {
         assert!((2.0..2.6).contains(&seconds(&windows[0].sound)), "{}", seconds(&windows[0].sound));
         assert!(segmenter.push(&silence(5.0)).is_empty());
         assert!(segmenter.finish().is_none());
+    }
+
+    #[test]
+    fn a_reciter_already_speaking_as_the_mic_opens_is_heard_from_the_start() {
+        // No gap for 4 s, in a room not quiet: then a short one.
+        let noisy = |sound: Vec<f32>| sound.iter().enumerate().map(|(i, s)| s + 0.01 * (i as f32 * 1.7).sin()).collect::<Vec<f32>>();
+        let steady = |seconds: f32| (0..(seconds * RATE as f32) as usize).map(|i| 0.06 * (i as f32 * 0.07).sin()).collect::<Vec<f32>>();
+        for voice in [0.06, 0.3] {
+            let mut segmenter = Segmenter::new();
+            let mut windows = segmenter.push(&noisy(steady(4.0).iter().map(|s| s * voice / 0.06).collect()));
+            windows.extend(segmenter.push(&noisy(silence(1.0))));
+            assert_eq!(windows.len(), 1, "{voice}");
+            assert!(seconds(&windows[0].sound) >= 4.0 && windows[0].at == 0, "{voice}: {} from {}", seconds(&windows[0].sound), windows[0].at);
+        }
     }
 
     #[test]

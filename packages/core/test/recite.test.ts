@@ -112,6 +112,11 @@ describe('grading a recital', () => {
     for (const said of ['بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', 'من الشيطان الرجيم', 'أعوذ أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ بالله السميع العليم من الشيطان الرجيم']) {
       expect(withoutFormulas([...heard(said), ...mulk], mulk)).toEqual(mulk)
     }
+    // Misheard at its start or its end, or the basmala at its start.
+    for (const said of ['بعروف؟ الله من الشيطان الحكيم', 'عوذ؟ بالله من الشيطان', 'أعوذ بالله من الشيطان الرحيم؟ بس؟ الله الرحمن الرحيم', 'الله الرحمن الرحيم']) {
+      expect(withoutFormulas([...heard(said), ...mulk], mulk)).toEqual(mulk)
+      expect(following(mulk, [], [said])).toMatchObject({ heldAt: undefined, extras: [] })
+    }
     // Other words before it are not of it, though the model was not sure of them.
     const other = heard('قال؟ ربكم؟ الشيطان الرجيم')
     expect(withoutFormulas(other, mulk)).toEqual(other)
@@ -138,7 +143,18 @@ describe('grading a recital', () => {
 
   test('a word misheard while half said does not hold back those said after it, once heard so twice', () => {
     const quick = ['تبارك', 'تباركا لن؟', 'تبارك الذي', 'تبارك الذي بيده', 'تبارك الذي بيده الملك']
-    expect(following(mulk, quick)).toMatchObject({ inSight: 3, reached: 0 })
+    const now = following(mulk, quick)
+    expect(now.grades.slice(0, 4)).toEqual([undefined, 'ok', 'ok', 'ok'])
+    // The word itself, too, once heard right twice.
+    expect(now.heardSince?.has(0)).toBe(true)
+  })
+
+  test('a word the model is not sure of does not hold back those said after it, though it stays hidden till the pause', () => {
+    const quick = ['تبارك الذي بيدي؟ الملك وهو', 'تبارك الذي بيدي؟ الملك وهو على كل', 'تبارك الذي بيدي؟ الملك وهو على كل شيء']
+    const now = following(mulk, quick)
+    expect(now.grades.slice(0, 6)).toEqual(['ok', 'ok', undefined, 'ok', 'ok', 'ok'])
+    // The last of them, with nothing heard after it, is not shown yet.
+    expect(following(mulk, ['تبارك الذي', 'تبارك الذي بيدي؟', 'تبارك الذي بيدي؟']).grades[2]).toBeUndefined()
   })
 
   test('what is only in sight is never graded: a word left out, or another ayah said, still shows', () => {
