@@ -32,17 +32,14 @@ const MIN_CONFIDENCE: f32 = 0.6;
 /// marked with `UNSURE` after it, and the page does not count it a mistake.
 const SURE: f32 = 0.8;
 const UNSURE: char = '؟';
-/// Where a window was cut without a pause: after what was heard of it, and before what was
-/// heard of the next, which begins with the end of it, heard again.
+/// Before what was heard of a window cut from the last without a pause: it begins with the
+/// end of that one, heard again.
 const CUT: char = '…';
 /// How often the mic's level is told: 16 kHz samples.
 const LEVEL_EVERY: usize = RATE as usize / 12;
 /// How often what is being said is heard early, before the pause that ends it: three
 /// times in two seconds, so words show soon after they are said.
 const EARLY_EVERY: usize = RATE as usize * 3 / 4;
-/// On a slow device, the least wait from one early hearing to the next, in times what the
-/// last one took: the rest between them keeps a phone from growing hot, and slower yet.
-const REST: f32 = 1.4;
 /// Fewer words a second than this, in a window of `FEW_WORDS_SECONDS` or more, and the
 /// model has likely left out a part of it: it can write only the last ayah of two said
 /// without a pause. A slow reciter says a word a second or more.
@@ -419,11 +416,7 @@ impl Listening {
 
     fn stretch(&mut self, window: &Window, hear: &mut Hear) -> Result<Told, String> {
         let seconds = |samples: usize| samples as f64 / f64::from(RATE);
-        let mut text = self.hear_ended(&window.sound, hear)?;
-        if window.is_short && !text.is_empty() {
-            text = format!("{text} {CUT}");
-        }
-        let text = Self::told(window.is_cut, text);
+        let text = Self::told(window.is_cut, self.hear_ended(&window.sound, hear)?);
         Ok(Told::Stretch(Stretch { text, from: seconds(window.at), to: seconds(window.at + window.sound.len()) }))
     }
 
@@ -436,8 +429,7 @@ impl Listening {
             for window in windows {
                 told.push(self.stretch(&window, hear)?);
             }
-            // What was said since is heard at once: hearing the stretch held it up already.
-            self.since_early = self.early_every;
+            self.since_early = 0;
         } else if let Some(window) = self.segmenter.hushed() {
             if self.ahead.as_ref().is_none_or(|(ahead, _)| ahead != window) {
                 let window = window.to_vec();
@@ -451,9 +443,9 @@ impl Listening {
                 self.since_early = 0;
                 let started = std::time::Instant::now();
                 told.push(Told::SoFar(Self::told(self.segmenter.is_cut(), hear(so_far, Care::Quick)?)));
-                // Where hearing takes a good part of the wait, less often: a phone rests between.
-                let took = started.elapsed().as_secs_f32() * RATE as f32;
-                self.early_every = EARLY_EVERY.max((took * REST) as usize);
+                // On a computer slow enough that hearing takes a good part of the wait, less often.
+                let took = (started.elapsed().as_secs_f32() * RATE as f32) as usize;
+                self.early_every = EARLY_EVERY.max(took * 2);
             }
         }
         Ok(told)
@@ -469,18 +461,14 @@ impl Listening {
 }
 
 /// Hears the recital: sound in, until the mic is gone, what was heard out to the page.
-///
-/// The mic is open before the model is loaded, which takes seconds the first time: what is
-/// said meanwhile is kept, and heard once it is.
-fn listen<R: Runtime>(app: AppHandle<R>, loading: Receiver<Result<Arc<Model>, String>>, sound: Receiver<Vec<f32>>, rate: u32, id: u64, mut take: Option<Take>) {
+fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<f32>>, rate: u32, id: u64, mut take: Option<Take>) {
     let mut resampler = Resampler::new(rate);
     let mut listening = Listening::new();
     let mut resampled = Vec::new();
     let mut meter = Vec::with_capacity(LEVEL_EVERY);
     let mut failure = None;
     let mut recording = recording();
-    let mut model: Option<Arc<Model>> = None;
-    let mut unheard: Vec<f32> = Vec::new();
+    let mut hear = |window: &[f32], care: Care| hear(&model, window, care);
     let recite = app.state::<Recite>();
     let is_leaving = || recite.leaving.load(Ordering::SeqCst);
     // Its sound goes after what an earlier recital of it has: so are its moments told.
@@ -517,22 +505,7 @@ fn listen<R: Runtime>(app: AppHandle<R>, loading: Receiver<Result<Arc<Model>, St
                 meter.clear();
             }
         }
-        if is_leaving() {
-            break;
-        }
-        unheard.extend_from_slice(&resampled);
-        if model.is_none() {
-            match loading.try_recv() {
-                Ok(Ok(loaded)) => model = Some(loaded),
-                Ok(Err(error)) => {
-                    failure = Some(error);
-                    break;
-                }
-                Err(_) => continue,
-            }
-        }
-        let Some(model) = &model else { continue };
-        match listening.push(&std::mem::take(&mut unheard), &mut |window: &[f32], care: Care| hear(model, window, care)) {
+        match listening.push(&resampled, &mut hear) {
             Ok(told) => tell(told),
             Err(error) => {
                 failure = Some(error);
@@ -543,24 +516,11 @@ fn listen<R: Runtime>(app: AppHandle<R>, loading: Receiver<Result<Arc<Model>, St
             break;
         }
     }
-    // Finished before the model was there: it is waited for, and what was said is heard.
-    if model.is_none() && failure.is_none() && !is_leaving() {
-        match loading.recv() {
-            Ok(Ok(loaded)) => model = Some(loaded),
-            Ok(Err(error)) => failure = Some(error),
-            Err(error) => failure = Some(error.to_string()),
-        }
-    }
     if is_leaving() {
         // iOS refuses the GPU to an app in the background: that is no fault to report.
         failure = None;
-    } else if let (None, Some(model)) = (&failure, &model) {
-        let mut hear = |window: &[f32], care: Care| hear(model, window, care);
-        let told = listening.push(&unheard, &mut hear).and_then(|mut told| {
-            told.extend(listening.finish(&mut hear)?);
-            Ok(told)
-        });
-        match told {
+    } else if failure.is_none() {
+        match listening.finish(&mut hear) {
             Ok(told) => tell(told),
             Err(error) => failure = Some(error),
         }
@@ -586,18 +546,7 @@ fn listen<R: Runtime>(app: AppHandle<R>, loading: Receiver<Result<Arc<Model>, St
     }
 }
 
-/// Loads the model ahead of a recital, as its panel opens: the first words then show at once.
-#[tauri::command]
-pub async fn recite_warm<R: Runtime>(app: AppHandle<R>) {
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        if let Err(error) = load_model(&app, &app.state::<Recite>()) {
-            eprintln!("recite: not ready ahead: {error}");
-        }
-    })
-    .await;
-}
-
-/// Starts hearing the reciter: opens the mic, and loads the model (once) meanwhile. With `keep`, the
+/// Starts hearing the reciter: loads the model (once), opens the mic. With `keep`, the
 /// sound is kept too, in a recital of its own or at the end of `into`: gives back which.
 #[tauri::command]
 pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Option<String>) -> Result<Option<String>, String> {
@@ -610,12 +559,11 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Optio
         }
         #[cfg(mobile)]
         crate::phone::can_hear()?;
+        // Before the model: its seconds are not spent on a mic that is refused.
         #[cfg(mobile)]
         crate::phone::ask_for_mic(&handle)?;
-        if !model::is_ready(&handle) {
-            return Err("the speech model is not downloaded".to_string());
-        }
-        // The app may be left while the mic is asked for: none opens behind it.
+        let model = load_model(&handle, &recite)?;
+        // Loading takes seconds, and the app may be left meanwhile: no mic opens behind it.
         let has_left = || recite.leaving.load(Ordering::SeqCst);
         if has_left() {
             return Err("the app was left before the mic opened".to_string());
@@ -636,16 +584,10 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>, keep: bool, into: Optio
         if has_left() {
             recite_stop(handle.state::<Recite>());
         }
-        let (loaded_tx, loading) = mpsc::channel();
-        let loader = handle.clone();
-        std::thread::Builder::new()
-            .name("recite-load".into())
-            .spawn(move || loaded_tx.send(load_model(&loader, &loader.state::<Recite>())))
-            .map_err(|error| error.to_string())?;
         let worker = handle.clone();
         std::thread::Builder::new()
             .name("recite-hear".into())
-            .spawn(move || listen(worker, loading, sound_rx, rate, id, take))
+            .spawn(move || listen(worker, model, sound_rx, rate, id, take))
             .map_err(|error| error.to_string())?;
         #[cfg(mobile)]
         crate::phone::keep_awake(&handle, true);
@@ -772,29 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn what_is_said_after_a_long_stretch_is_cut_is_heard_at_once() {
-        let mut hear = |_: &[f32], _: Care| Ok("كلمة كلمة كلمة كلمة كلمة كلمة كلمة كلمة".to_string());
-        let mut listening = Listening::new();
-        // Even on a phone that had come to wait long between two hearings.
-        listening.early_every = 2 * RATE as usize;
-        let mut after = None;
-        for chunk in [sound(1.0, 0.0005), sound(14.0, 0.2)].concat().chunks(RATE as usize / 10) {
-            for told in listening.push(chunk, &mut hear).unwrap() {
-                match told {
-                    Told::Stretch(_) => after = Some(0),
-                    Told::SoFar(_) if after.is_some() => {
-                        assert_eq!(after, Some(1));
-                        return;
-                    }
-                    Told::SoFar(_) => listening.early_every = 2 * RATE as usize,
-                }
-            }
-            after = after.map(|chunks| chunks + 1);
-        }
-        panic!("never cut, or never heard after");
-    }
-
-    #[test]
     fn the_model_s_own_tokens_are_not_heard_words() {
         assert_eq!(strip_special(" <|ar|><|transcribe|>تبارك  الذي <|endoftext|>"), "تبارك الذي");
         assert_eq!(strip_special("بيده <|broken"), "بيده");
@@ -824,10 +743,6 @@ mod recital {
         let mut lines = Vec::new();
         let dump = std::env::var_os("RECITE_DUMP");
         let mut dumped = 0;
-        let takes = std::env::var("RECITE_TAKES").ok().and_then(|takes| {
-            let (least, each) = takes.split_once(',')?;
-            Some((least.parse::<f32>().ok()?, each.parse::<f32>().ok()?))
-        });
         let mut hear = |window: &[f32], care: Care| {
             // With RECITE_DUMP, each window heard carefully, to hear again on its own.
             if let (Some(dir), Care::Careful) = (&dump, care) {
@@ -835,15 +750,7 @@ mod recital {
                 let bytes: Vec<u8> = window.iter().flat_map(|sample| sample.to_le_bytes()).collect();
                 std::fs::write(std::path::Path::new(dir).join(format!("{dumped}.f32")), bytes).expect("dumped");
             }
-            let started = std::time::Instant::now();
-            let heard = hear(&model, window, care);
-            // With RECITE_TAKES (seconds, and seconds more for each of the window's), as long
-            // as a phone takes over it.
-            if let Some((least, each)) = takes {
-                let whole = Duration::from_secs_f32(least + each * window.len() as f32 / RATE as f32);
-                std::thread::sleep(whole.saturating_sub(started.elapsed()));
-            }
-            heard
+            hear(&model, window, care)
         };
         let timed = |hear: &mut Hear, push: &mut dyn FnMut(&mut Hear) -> Result<Vec<Told>, String>, fed: f32, clock: &mut f32| {
             let started = std::time::Instant::now();
@@ -890,7 +797,7 @@ mod recital {
         windows.extend(segmenter.finish());
         // With WHOLE, the recording is one window, as the app cut it (from RECITE_DUMP).
         if std::env::var_os("WHOLE").is_some() {
-            windows = vec![Window { sound: samples.clone(), is_cut: false, is_short: false, at: 0 }];
+            windows = vec![Window { sound: samples.clone(), is_cut: false, at: 0 }];
         }
         for window in &windows {
             println!("sent: {}", hear(&model, &window.sound, Care::Careful).expect("heard"));

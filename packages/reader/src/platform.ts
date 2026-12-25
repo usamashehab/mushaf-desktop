@@ -36,8 +36,6 @@ export interface ReciteBridge {
   model(): Promise<{ ready: boolean; size: number }>
   /** Downloads the model once, telling how far it has got. */
   download(onProgress: (bytes: number, total: number) => void): Promise<void>
-  /** Readies the speech model ahead of a recital, so that its first words show at once. */
-  warm?(): void
   /**
    * Opens the mic and starts hearing. To `keep` its sound, a new recording is begun, or
    * the one named gone on with: gives back its name, if it is kept.

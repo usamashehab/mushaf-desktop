@@ -100,81 +100,6 @@ describe('grading a recital', () => {
     expect(withoutFormulas(heard('بسم الله الرحمن الرحيم الحمد لله رب العالمين'), fatihah)).toEqual(fatihah)
   })
 
-  /** What is in sight and what is graded after quick hearings, then careful ones if any. */
-  const following = (expected: string[], quick: string[], careful: string[] = [], isFree?: (i: number) => boolean) => {
-    let now = quick.reduce((now, said) => followSoFar(now, said, expected, isFree), NOT_FOLLOWING)
-    now = careful.reduce((now, said) => followStretch(now, said, expected, isFree), now)
-
-    return recitalOf(now, expected, isFree)
-  }
-
-  test('an isti\'adha the model wrote in part, or twice over, is left out, but not the text\'s own', () => {
-    for (const said of ['بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم', 'من الشيطان الرجيم', 'أعوذ أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ بالله السميع العليم من الشيطان الرجيم']) {
-      expect(withoutFormulas([...heard(said), ...mulk], mulk)).toEqual(mulk)
-    }
-    // Misheard at its start or its end, or the basmala at its start.
-    for (const said of ['بعروف؟ الله من الشيطان الحكيم', 'عوذ؟ بالله من الشيطان', 'أعوذ بالله من الشيطان الرحيم؟ بس؟ الله الرحمن الرحيم', 'الله الرحمن الرحيم']) {
-      expect(withoutFormulas([...heard(said), ...mulk], mulk)).toEqual(mulk)
-      expect(following(mulk, [], [said])).toMatchObject({ heldAt: undefined, extras: [] })
-    }
-    // Other words before it are not of it, though the model was not sure of them.
-    const other = heard('قال؟ ربكم؟ الشيطان الرجيم')
-    expect(withoutFormulas(other, mulk)).toEqual(other)
-    // Not from any of its words on, nor with the words before them shown.
-    const seek = tokens([16, 98], [16, 98])
-    seek.forEach((_, from) => {
-      expect(withoutFormulas(seek.slice(from), seek.slice(from))).toEqual(seek.slice(from))
-      expect(withoutFormulas(seek.slice(from), seek, from)).toEqual(seek.slice(from))
-    })
-    expect(following(seek, [], ['بالله من الشيطان الرجيم'], i => i < 4).reached).toBe(seek.length)
-  })
-
-  test('after an isti\'adha heard in part, words show as they are said, and nobody is stopped', () => {
-    const quick = ['أعوذ', 'أعوذ؟ بالله', 'أعوذ؟ بالله من الشيطان الرجيم', 'أعوذ؟ بالله من الشيطان الرجيم', 'تبارك الذي', 'تبارك الذي بيده الملك وهو عاد']
-    expect(following(mulk, quick).inSight).toBe(5)
-    expect(following(mulk, ['أعوذ', ...quick.slice(1, 4), 'بسم الله', 'بسم الله الرحمن', 'تبارك الذي']).inSight).toBe(2)
-    // The stretch is cut there, short of the recital: what was in sight stays, and is not graded.
-    const cut = 'بالله؟ من الشيطان الرجيم بسم الله الرحمن الرحيم …'
-    expect(following(mulk, quick, [cut])).toMatchObject({ reached: 0, inSight: 5, heldAt: undefined })
-    // Ended by a pause, they were not said.
-    expect(following(mulk, quick, [cut.replace(' …', '')])).toMatchObject({ reached: 0, inSight: 0 })
-    expect(following(mulk, quick, [cut, '… تبارك الذي بيده الملك وهو على كل شيء قدير'])).toMatchObject({ reached: 9, extra: 0, heldAt: undefined })
-  })
-
-  test('a word misheard while half said does not hold back those said after it, once heard so twice', () => {
-    const quick = ['تبارك', 'تباركا لن؟', 'تبارك الذي', 'تبارك الذي بيده', 'تبارك الذي بيده الملك']
-    const now = following(mulk, quick)
-    expect(now.grades.slice(0, 4)).toEqual([undefined, 'ok', 'ok', 'ok'])
-    // The word itself, too, once heard right twice.
-    expect(now.heardSince?.has(0)).toBe(true)
-  })
-
-  test('a word the model is not sure of does not hold back those said after it, though it stays hidden till the pause', () => {
-    const quick = ['تبارك الذي بيدي؟ الملك وهو', 'تبارك الذي بيدي؟ الملك وهو على كل', 'تبارك الذي بيدي؟ الملك وهو على كل شيء']
-    const now = following(mulk, quick)
-    expect(now.grades.slice(0, 6)).toEqual(['ok', 'ok', undefined, 'ok', 'ok', 'ok'])
-    // The last of them, with nothing heard after it, is not shown yet.
-    expect(following(mulk, ['تبارك الذي', 'تبارك الذي بيدي؟', 'تبارك الذي بيدي؟']).grades[2]).toBeUndefined()
-  })
-
-  test('what is only in sight is never graded: a word left out, or another ayah said, still shows', () => {
-    const ikhlas = tokens([112, 1], [112, 1])
-    const skipped = following(ikhlas, ['قل الله أحد', 'قل الله أحد', 'قل هو الله أحد'], ['الله أحد'])
-    expect(skipped.grades).toEqual(['ok', 'missed', 'ok', 'ok'])
-    const other = following(ikhlas, ['إذا جاء نصر الله والفتح', 'إذا جاء نصر الله والفتح', 'قل هو الله أحد', 'قل هو الله أحد'], ['الله أحد'])
-    expect(other.grades.slice(0, 2)).toEqual(['missed', 'missed'])
-    expect(notInText(other)).toHaveLength(1)
-    const formula = following(ikhlas, ['قل هو الله أحد الله'], ['بسم الله الرحمن الرحيم'])
-    expect(formula.grades.every(grade => grade === undefined)).toBe(true)
-    const opening = following(ikhlas, ['بسم الله الرحمن الرحيم قل هو الله أحد الله'], ['بسم الله الرحمن الرحيم'])
-    expect(opening.grades.every(grade => grade === undefined)).toBe(true)
-    // Left out by the careful hearing alone, a word is not clear; no other is said in its place.
-    const dropped = following(ikhlas, ['قل هو الله أحد', 'قل هو الله أحد'], ['قل الله أحد'])
-    expect(dropped).toMatchObject({ grades: ['ok', 'unclear', 'ok', 'ok'], extra: 0 })
-    expect(dropped.heardAs[1]).toBeUndefined()
-  })
-
-
   test('said fast: words parted otherwise are right; with a letter lost, unclear, never right and never a mistake', () => {
     const fatihah = tokens([1, 1], [1, 7])
     // As the model wrote a fast reciter, in the app's log.
@@ -269,7 +194,7 @@ describe('grading a recital', () => {
     expect(tally(recitalOf(paused, text))).toMatchObject({ ok: text.length, missed: 0 })
     // Cut with no pause between, the second stretch begins with the end of the first, heard again.
     const cut = followStretch(followStretch(NOT_FOLLOWING, first.join(' '), text), `… ${second.join(' ')}`, text)
-    expect(tally(recitalOf(cut, text))).toMatchObject({ ok: text.length - 1, missed: 1 })
+    expect(recitalOf(cut, text)).toMatchObject({ heldAt: first.length, reached: first.length })
   })
 
   test('a long recital is followed as it goes, each mistake where it was made, in no more time than a short one', () => {
@@ -516,15 +441,15 @@ describe('stretches heard one after another', () => {
     expect(following.heard.flat()).toEqual(words('تبارك الذي بيده الملك وهو على كل شيء قدير الذي خلق الموت والحياة ليبلوكم'))
   })
 
-  test('of a stretch going on, words heard right show at once, those past a mistake too; it is marked at the pause', () => {
+  test('of a stretch going on, words heard right show at once, up to a mistake; at its pause, that is waited at', () => {
     const said = 'تبارك الذي بيده الملك وهو على كل شيء قدير الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور'
     const stretch = followStretch(NOT_FOLLOWING, said, text)
     const going = followSoFar(followSoFar(stretch, 'الذي خلق سبع جبال طباقا ما ترى', text), 'الذي خلق سبع جبال طباقا ما ترى في', text)
     const next = tokens([67, 1], [67, 2]).length
-    expect(recitalOf(going, text).grades.slice(next, next + 6)).toEqual(['ok', 'ok', 'ok', undefined, 'ok', 'ok'])
+    expect(recitalOf(going, text).grades.slice(next, next + 6)).toEqual(['ok', 'ok', 'ok', undefined, undefined, undefined])
     const paused = followStretch(going, 'الذي خلق سبع جبال طباقا ما ترى في خلق الرحمن', text)
-    expect(recitalOf(paused, text).grades.slice(next + 3, next + 5)).toEqual(['wrong', 'ok'])
-    expect(recitalOf(paused, text).heldAt).toBeUndefined()
+    expect(recitalOf(paused, text).grades.slice(next + 3, next + 5)).toEqual(['wrong', undefined])
+    expect(recitalOf(paused, text)).toMatchObject({ heldAt: next + 3, reached: next + 3 })
   })
 
   test('of a stretch going on, a last word the model was not sure of does not show yet: it may be the next word guessed', () => {
@@ -539,7 +464,7 @@ describe('stretches heard one after another', () => {
   })
 })
 
-describe('a recital waits where words were left out', () => {
+describe('a recital waits at the first word missed', () => {
   const text = tokens([67, 1], [67, 5])
   const at = (ayah: number) => tokens([67, 1], [67, ayah - 1]).length
   const after = (...stretches: string[][]) => stretches.reduce((following, one) => followStretch(following, one.join(' '), text), NOT_FOLLOWING)
@@ -549,38 +474,9 @@ describe('a recital waits where words were left out', () => {
     return { heldAt, shown: grades.filter((grade, i) => grade !== undefined && i !== heldAt).length }
   }
 
-  // The model mishears a word in so many of a reciter who makes no mistake: stopped at each,
-  // most of what they said right was never heard of again.
-  test('one word left out, or said otherwise, is marked, and gone past: it is as often misheard', () => {
-    expect(seen(after([...text.slice(0, 5), ...text.slice(6, 20)]))).toEqual({ heldAt: undefined, shown: 20 })
-    expect(recitalOf(after([...text.slice(0, 5), ...text.slice(6, 20)]), text).grades[5]).toBe('missed')
-    // Not yet gone on from, it is waited for; and at the next stretch, marked.
-    expect(seen(after(text.slice(0, 5), text.slice(6, 14)))).toEqual({ heldAt: undefined, shown: 14 })
-    // One in ten misheard, all the way: every other word counts.
-    const misheard = text.map((word, i) => (i % 10 === 6 ? 'زيتون' : word))
-    const went = recitalOf(after(misheard.slice(0, 18), misheard.slice(18, 33), misheard.slice(33)), text)
-    expect(went).toMatchObject({ heldAt: undefined, reached: text.length })
-    expect(tally(went).ok).toBe(misheard.filter(word => word !== 'زيتون').length)
-  })
-
-  test('several words heard otherwise in a row, or a talk nearby the model is not sure of, do not stop it', () => {
-    const garbled = [...text.slice(0, 9), 'زيتون؟', 'رمان؟', 'تفاح؟', 'نخيل؟', ...text.slice(13, 20)]
-    expect(seen(after(garbled)).heldAt).toBeUndefined()
-    expect(recitalOf(after(garbled), text).reached).toBe(20)
-    const nearby = after(text.slice(0, 9), reciteTokens('زيتون؟ رمان؟ تفاح؟ نخيل؟ أعناب؟'), text.slice(9, 20))
-    expect(seen(nearby)).toEqual({ heldAt: undefined, shown: 20 })
-  })
-
-  test('the first words lost before the mic has caught up do not stop it', () => {
-    const ayah = tokens([2, 6], [2, 6])
-    const lost = recitalOf(followStretch(NOT_FOLLOWING, ayah.slice(4).join(' '), ayah), ayah)
-    expect(lost).toMatchObject({ heldAt: undefined, reached: ayah.length })
-    expect(tally(lost)).toMatchObject({ ok: ayah.length - 4, missed: 4 })
-    // More of them were left out.
-    expect(seen(after(text.slice(6, 20))).heldAt).toBe(0)
-  })
-
-  test('a few words, or an ayah, left out: nothing said past it shows', () => {
+  test('a word, a few words, or an ayah left out: nothing said past it shows', () => {
+    const word = [...text.slice(0, 5), ...text.slice(6, 20)]
+    expect(seen(after(word))).toEqual({ heldAt: 5, shown: 5 })
     const words = [...text.slice(0, 5), ...text.slice(9, 25)]
     expect(seen(after(words))).toEqual({ heldAt: 5, shown: 5 })
     const ayah = [...text.slice(0, at(2)), ...text.slice(at(3), at(4))]
@@ -633,15 +529,14 @@ describe('a recital waits where words were left out', () => {
   })
 
   test('another ayah said while waited at shows too, once', () => {
-    const skipped = 'تبارك الذي بيده الملك على كل شيء قدير'.replace('بيده الملك ', '')
-    const { extras, heldAt } = recited([67, 1], [67, 1], [skipped, 'والعصر', 'والعصر'])
-    expect(heldAt).toBe(2)
+    const { extras, heldAt } = recited([112, 1], [112, 1], ['قل الله أحد', 'والعصر', 'والعصر'])
+    expect(heldAt).toBe(1)
     expect(extras.map(run => run.words.join(' '))).toEqual(['والعصر'])
-    const went = recited([67, 1], [67, 1], [skipped, 'والعصر', 'بيده الملك وهو على كل شيء قدير'])
-    expect(went).toMatchObject({ reached: 9, heldAt: undefined })
+    const went = recited([112, 1], [112, 1], ['قل الله أحد', 'والعصر', 'هو الله أحد'])
+    expect(went).toMatchObject({ reached: 4, heldAt: undefined })
     expect(went.extras).toHaveLength(1)
     // With a word of it that is the text's too.
-    expect(recited([67, 1], [67, 1], [skipped, 'إنا أعطيناك كل الكوثر', 'بيده الملك وهو على كل شيء قدير']).extras).toHaveLength(1)
+    expect(recited([112, 1], [112, 1], ['قل الله أحد', 'إذا جاء نصر الله والفتح', 'هو الله أحد']).extras).toHaveLength(1)
   })
 
   test('gone on past the last ayah chosen, that ayah is judged on its own words', () => {
@@ -654,7 +549,7 @@ describe('a recital waits where words were left out', () => {
       return { ...recitalOf(following, own, undefined, after), whole: own.length }
     }
     // Its last word, left out, is not the one a later ayah ends with.
-    expect(only(112, 1, 'قل هو الله الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد')).toMatchObject({ heldAt: undefined, grades: ['ok', 'ok', 'ok', 'missed'] })
+    expect(only(112, 1, 'قل هو الله الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد')).toMatchObject({ reached: 3, heldAt: 3 })
     for (const [surah, ayah] of [[37, 38], [40, 64], [112, 1], [113, 5]] as const) {
       const own = tokens([surah, ayah], [surah, ayah])
       const went = only(surah, ayah, [...own, ...index.after({ surah, ayah }).slice(0, 14)].join(' '))
@@ -668,7 +563,7 @@ describe('a recital waits where words were left out', () => {
       expect(only(surah, ayah, begun, begun, own.join(' '))).toMatchObject({ reached: own.length, heldAt: undefined, extras: [] })
     }
     // Another ayah is another one, though the text has it further on.
-    expect(only(67, 1, 'تبارك الذي وهو على كل شيء قدير', 'قل أعوذ برب الفلق', 'بيده الملك وهو على كل شيء قدير').extras).toHaveLength(1)
+    expect(only(112, 1, 'قل الله أحد', 'قل أعوذ برب الفلق', 'هو الله أحد').extras).toHaveLength(1)
     expect(only(112, 1, 'قل هو الله أحد قل أعوذ برب الفلق').extras).toHaveLength(1)
     expect(only(112, 1, 'قل هو الله أحد والعصر الله الصمد').extras.map(run => run.words)).toEqual([['والعصر']])
     // Back to the ayah before, which begins as the next does; or over the next, to the one after.
@@ -703,7 +598,7 @@ describe('a recital waits where words were left out', () => {
 
       return performance.now() - started
     }
-    const stopped = followStretch(NOT_FOLLOWING, [...text.slice(0, 4), ...text.slice(6, 12)].join(' '), text)
+    const stopped = followStretch(NOT_FOLLOWING, [...text.slice(0, 4), ...text.slice(5, 12)].join(' '), text)
     expect(stopped.isHeld).toBe(true)
     // It took tens of times as long: whatever the machine, not near that.
     expect(took(upTo(stopped, 4))).toBeLessThan(took(upTo(NOT_FOLLOWING, 0)) * 5 + 50)
@@ -731,34 +626,33 @@ describe('a recital waits where words were left out', () => {
     expect(seen(after(missed, text.slice(at(4), at(5)), text.slice(at(2), at(4))))).toEqual({ heldAt: undefined, shown: at(4) })
   })
 
-  test('a word said wrong is marked, with what was heard; said right after, it is neither right nor a mistake', () => {
+  test('a word said wrong is waited at too; one not heard clearly is not', () => {
     const wrong = [...text.slice(0, 8), 'غفور', ...text.slice(9, 14)]
-    expect(seen(after(wrong))).toEqual({ heldAt: undefined, shown: 14 })
-    expect(recitalOf(after(wrong), text).grades[8]).toBe('wrong')
+    expect(seen(after(wrong))).toEqual({ heldAt: 8, shown: 8 })
     expect(recitalOf(after(wrong), text).heardAs[8]).toBe('غفور')
-    const right = after(wrong, text.slice(6, 14))
-    expect(recitalOf(right, text).grades.slice(7, 11)).toEqual(['ok', 'unclear', 'ok', 'ok'])
+    const right = after(wrong, text.slice(8, 14))
+    expect(recitalOf(right, text).grades.slice(7, 11)).toEqual(['ok', 'wrong', 'ok', 'ok'])
     expect(seen(after([...text.slice(0, 8), `${text[8]}؟`, ...text.slice(9, 14)]))).toEqual({ heldAt: undefined, shown: 14 })
   })
 
-  test('words left out twice are each waited at', () => {
-    const first = after([...text.slice(0, 5), ...text.slice(7, 14)])
-    const second = followStretch(first, [text[5], text[6], ...text.slice(9, 16)].join(' '), text)
+  test('two mistakes in a row are each waited at', () => {
+    const first = after([...text.slice(0, 5), ...text.slice(6, 14)])
+    const second = followStretch(first, [text[5], text[6], ...text.slice(8, 14)].join(' '), text)
     expect(seen(second)).toEqual({ heldAt: 7, shown: 7 })
     expect(tally(recitalOf(second, text))).toMatchObject({ missed: 2 })
   })
 
   test('a word shown to the reciter need not be said', () => {
-    const missed = [...text.slice(0, 5), ...text.slice(7, 14)]
-    const isFree = (i: number) => i === 5 || i === 6
+    const missed = [...text.slice(0, 5), ...text.slice(6, 14)]
+    const isFree = (i: number) => i === 5
     expect(recitalOf(after(missed), text, isFree).heldAt).toBeUndefined()
-    const went = followStretch(after(missed), text.slice(7, 14).join(' '), text, isFree)
+    const went = followStretch(after(missed), text.slice(6, 14).join(' '), text, isFree)
     expect(recitalOf(went, text, isFree)).toMatchObject({ heldAt: undefined, reached: 14 })
   })
 
   test('a word the careful hearing left out, that a quicker one had heard, is not clear, and does not stop the reciter', () => {
     const quick = followSoFar(NOT_FOLLOWING, text.slice(0, 14).join(' '), text)
-    const went = followStretch(quick, [...text.slice(0, 5), ...text.slice(7, 14)].join(' '), text)
+    const went = followStretch(quick, [...text.slice(0, 5), ...text.slice(6, 14)].join(' '), text)
     expect(seen(went)).toEqual({ heldAt: undefined, shown: 14 })
     expect(recitalOf(went, text).grades[5]).toBe('unclear')
   })

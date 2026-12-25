@@ -272,9 +272,6 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     try {
       const { ready, size } = (await bridge?.model()) ?? { ready: false, size: 0 }
       setModel(before => ({ isReady: ready, size, progress: before?.progress, hasFailed: false }))
-      if (ready) {
-        bridge?.warm?.()
-      }
     } catch (failure) {
       setError(String(failure))
     }
@@ -527,10 +524,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   }, [nextAt, words, given, show])
 
   const heldAt = isLive ? recital?.heldAt : undefined
-  // A mistake while listening: the reciter stopped at words missed, going on without them, one
-  // word gone past, or other words said on the way. Each sounds once, quietly.
-  const gonePast = recital?.grades.filter((grade, i) => (grade === 'wrong' || grade === 'missed') && !following.slips.has(i) && !isFree(i)).length ?? 0
-  const mistakesSoFar = following.stops + gonePast + (recital ? notInText(recital).length : 0)
+  // A mistake while listening: the reciter stopped at a word missed, going on without it, or
+  // other words said on the way. Each sounds once, quietly.
+  const mistakesSoFar = following.stops + (recital ? notInText(recital).length : 0)
   useEffect(() => {
     if (!isLive || mistakesSoFar <= told.current) {
       return
@@ -597,9 +593,6 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         // One word of two printed as one: waited at as a whole.
       } else if (at) {
         marks.set(key, { mark: isHelped && at.grade === 'missed' ? 'shown' : at.grade, heard: recital.heardAs[at.index], isHelped })
-      } else if (!marks.has(key) && (recital.heardSince?.has(i) || (i >= recital.reached && i < (recital.inSight ?? 0)))) {
-        // Heard, and graded at the pause.
-        marks.set(key, { mark: 'ok', isHelped })
       } else if (!marks.has(key)) {
         marks.set(key, { mark: isQuiet && shown.has(key) ? 'ok' : shown.has(key) || given.has(key) ? 'shown' : 'hidden', isHelped, isNext: key === nextKey })
       }
@@ -632,7 +625,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   }, [hearings])
 
   // Where the reciter has got to: the last word reached, or shown if that is further on.
-  const reachedAt = Math.max((recital?.inSight ?? 0) - 1, words.findLastIndex(word => shown.has(printedKey(word))), 0)
+  const reachedAt = Math.max((recital?.reached ?? 0) - 1, words.findLastIndex(word => shown.has(printedKey(word))), 0)
   const counts = useMemo(() => countOutcomes(recital ? outcomesOf(words, recital, shown, given) : []), [recital, words, shown, given])
 
   return {

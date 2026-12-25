@@ -59,7 +59,6 @@ const recite: ReciteBridge = {
       stop()
     }
   },
-  warm: () => void invoke('recite_warm'),
   start: async (keep = false, into) => {
     const id = await invoke<string | null>('recite_start', { keep, into })
     // Left while the mic was opening, and perhaps before the app's side was asked to: it closes.

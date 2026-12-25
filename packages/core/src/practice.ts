@@ -40,7 +40,7 @@ export const printedKey = ({ surah, ayah, position }: { surah: number; ayah: num
  * yet, so that asking again shows the one after. Its index in `words`.
  */
 export function nextToShow(words: ReciteWord[], recital: Recital, shown: ReadonlySet<string>): number | undefined {
-  for (let i = Math.max(recital.reached, recital.inSight ?? 0); i < words.length; i++) {
+  for (let i = recital.reached; i < words.length; i++) {
     if (!shown.has(printedKey(words[i] as ReciteWord))) {
       return i
     }
