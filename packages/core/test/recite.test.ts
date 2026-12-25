@@ -158,6 +158,9 @@ describe('grading a recital', () => {
     const ayah = tokens([113, 1], [113, 1])
     const said = followStretch(followStretch(NOT_FOLLOWING, 'قل أعوذ برب الناس', ayah), 'قل أعوذ برب الفلق', ayah)
     expect(recitalOf(said, ayah).extras.flatMap(run => run.words)).toEqual(['الناس'])
+    const third = tokens([109, 3], [109, 3])
+    const corrected = [...tokens([109, 4], [109, 4]), ...third]
+    expect(gradeRecital(third, corrected).extras.flatMap(run => run.words)).toEqual(['انا', 'عبدتم'])
   })
 
   test('a letter added where two words meet is not passed over', () => {

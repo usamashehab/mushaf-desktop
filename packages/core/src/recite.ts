@@ -481,8 +481,9 @@ function align(expected: string[], heard: string[], isFreeStart: boolean): Align
     if (!isRepeat) {
       return [run]
     }
-    // Words of it unlike any there are not the phrase's: "قل أعوذ برب الناس" for "قل أعوذ برب الفلق".
-    const isOther = words.map(word => !near.some(token => isAlike(word, token) || soundsLike(word, token) >= SLIGHT))
+    // Words of it that are none of those there, nor one of them said fast, are not the phrase's:
+    // "قل أعوذ برب الناس" for "قل أعوذ برب الفلق". However alike they sound: "أنا" is not "أنتم".
+    const isOther = words.map(word => !near.some(token => isAlike(word, token) || (isShortened(word, token) && soundsLike(word, token) >= SOUNDS_LIKE)))
 
     return words.flatMap((_, i) => {
       if (!isOther[i] || isOther[i - 1]) {
