@@ -457,7 +457,8 @@ describe('stretches heard one after another', () => {
     expect(recitalOf(followStretch(going, cut, own), own).heldAt).toBe(2)
     const checked = recitalOf(followStretch(going, cut, own, undefined, [], more), own)
     expect(checked.heldAt).toBeUndefined()
-    expect(checked.grades.slice(2, 6)).toEqual(['ok', 'ok', 'ok', 'unclear'])
+    // The two careful hearings now bracket the exact but doubtful ألم.
+    expect(checked.grades.slice(2, 6)).toEqual(['ok', 'ok', 'ok', 'ok'])
   })
 
   test('a single mistake between sure words is graded only at the pause', () => {
@@ -492,6 +493,83 @@ describe('a recital waits at the first word missed', () => {
 
     return { heldAt, shown: grades.filter((grade, i) => grade !== undefined && i !== heldAt).length }
   }
+
+  test('hearing a longer preview of the same opening does not supply a skipped ayah', () => {
+    const own = tokens([78, 4], [78, 6])
+    const first = followSoFar(NOT_FOLLOWING, 'كلا سيعلمون', own)
+    const same = followSoFar(first, 'كلا سيعلمون', own)
+    const preview = followSoFar(same, 'كلا سيعلمون ألم نجعل الأرض', own)
+    expect(recitalOf(preview, own).reached).toBe(2)
+  })
+
+  test('a repeated opening by itself cannot bridge a gap in a preview', () => {
+    const own = tokens([78, 9], [78, 11])
+    for (const line of ['وجعلنا نومكم لباسا وجعلنا', 'وجعلنا نومكم لباسا وجعلنا نومكم لباسا؟ وجعلنا النهار معا']) {
+      const preview = recitalOf(followSoFar(NOT_FOLLOWING, line, own), own)
+      expect(preview.reached).toBe(2)
+    }
+  })
+
+  test('a sure word further on and its doubtful neighbour still leave a gap', () => {
+    const own = tokens([78, 9], [78, 11])
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'وجعلنا نوم؟ النهار معجا؟', own), own)
+    expect(r.heldAt).toBe(2)
+    expect(r.grades[2]).toBe('missed')
+    expect(r.grades.slice(3).every(g => g === undefined)).toBe(true)
+  })
+
+  test('two doubtful sounds after a long matching run need more evidence to count as another text', () => {
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'تبارك الذي بيده الملك وهو على كل أنتم؟ ناما؟', text), text)
+    expect(r.heldAt).toBeUndefined()
+  })
+
+  test('two unrelated words between matches still stop the recital when both are doubtful', () => {
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'تبارك الذي نومكم؟ سباتا؟ وهو على كل شيء قدير', text), text)
+    expect(r.heldAt).toBe(2)
+    expect(r.extra).toBe(2)
+    expect(r.grades.slice(3).every(g => g === undefined)).toBe(true)
+  })
+
+  test('a shared opening does not excuse the different ending of another ayah', () => {
+    const own = tokens([78, 9], [78, 9])
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'وجعلنا الليل؟ لباسا', own), own)
+    expect(r.heldAt).toBe(1)
+    expect(r.extra).toBe(2)
+    expect(r.grades[2]).toBeUndefined()
+  })
+
+  test('a merged run with evidence between the matches is unclear, and the next ayah still counts', () => {
+    const line = 'تبارك الذي يده؟ الملكوه على كل شيء قدير الذي خلق الموت والحياة'
+    const r = recitalOf(followStretch(NOT_FOLLOWING, line, text), text)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.grades.slice(2, 5)).toEqual(['unclear', 'unclear', 'unclear'])
+    expect(r.grades.slice(5, 13)).toEqual(Array(8).fill('ok'))
+    expect(notInText(r)).toEqual([])
+  })
+
+  test('a word written exactly with doubt needs sure neighbours in the careful hearing', () => {
+    const line = 'تبارك الذي بيده؟ الملك وهو'
+    const preview = followSoFar(NOT_FOLLOWING, line, text)
+    expect(recitalOf(preview, text).grades[2]).toBe('unclear')
+    expect(recitalOf(followStretch(preview, 'تبارك الذي بيده؟', text), text).grades[2]).toBe('unclear')
+    expect(recitalOf(followStretch(preview, line, text), text).grades[2]).toBe('ok')
+    expect(recitalOf(followStretch(preview, 'تبارك الذي بيد؟ الملك وهو', text), text).grades[2]).toBe('unclear')
+  })
+
+  test('a correct but uncertain next word does not bury a single mistake', () => {
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'تبارك الذي عنده الملك؟ وهو على كل شيء قدير', text), text)
+    expect(r.heldAt).toBeUndefined()
+    expect(r.grades.slice(2, 5)).toEqual(['wrong', 'unclear', 'ok'])
+  })
+
+  test('a word missing its neighbours is not a garbled phrase', () => {
+    const r = recitalOf(followStretch(NOT_FOLLOWING, 'تبارك الذي وهو؟ على كل شيء قدير', text), text)
+    expect(r.heldAt).toBe(2)
+    expect(r.grades[2]).toBe('missed')
+    expect(r.grades.slice(3).every(g => g === undefined)).toBe(true)
+    const own = tokens([78, 17], [78, 18])
+    expect(recitalOf(followStretch(NOT_FOLLOWING, 'إن يوم الفصل جميقاتا؟ يوم ينفخ في الصور', own), own).grades[3]).toBe('missed')
+  })
 
   test('one mishearing does not hide the sure words after it, even before the pause', () => {
     for (const word of ['عنده', 'عنده؟', '']) {
