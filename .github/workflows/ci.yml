@@ -42,8 +42,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache
-          key: mushaf-cache-${{ hashFiles('tools/build-data/src/**') }}
-          restore-keys: mushaf-cache-
+          # Raise the number when a font changes on the server: a restored cache keeps the old file.
+          key: mushaf-cache-2-${{ hashFiles('tools/build-data/src/**') }}
+          restore-keys: mushaf-cache-2-
       - run: pnpm build-data
       - run: git diff --exit-code data/
       - run: pnpm exec playwright install --with-deps chromium webkit

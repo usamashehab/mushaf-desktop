@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "mushaf-agents"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "mushaf-protocol",
  "serde_json",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "mushaf-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "mushaf-agents",
  "mushaf-ipc",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "mushaf-desktop"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "block2",
  "chrono",
@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "mushaf-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "mushaf-ipc",
  "mushaf-protocol",
@@ -2478,7 +2478,7 @@ dependencies = [
 
 [[package]]
 name = "mushaf-ipc"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "interprocess",
  "mushaf-protocol",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "mushaf-protocol"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
