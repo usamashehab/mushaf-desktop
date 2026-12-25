@@ -68,6 +68,7 @@ pub fn run() {
     #[cfg(target_os = "ios")]
     let builder = builder.setup(|app| {
         phone::clear_top_edge(app.handle());
+        phone::follow_turns(app.handle());
         Ok(())
     });
     #[cfg(target_os = "android")]

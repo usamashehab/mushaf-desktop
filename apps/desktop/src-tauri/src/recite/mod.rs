@@ -330,8 +330,12 @@ fn strip_special(text: &str) -> String {
 }
 
 /// Where the mic's sound is kept, 16 kHz f32 little-endian, when the developer asks for
-/// it with `MUSHAF_RECITE_RECORD=<folder>`: to try another model on a real recital.
+/// it with `MUSHAF_RECITE_RECORD=<folder>`: to try another model on a real recital. Only
+/// in a debug build: the app people use keeps nothing.
 fn recording() -> Option<std::fs::File> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
     let folder = std::env::var_os("MUSHAF_RECITE_RECORD")?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     let path = std::path::Path::new(&folder).join(format!("recital-{stamp}.f32"));
@@ -512,6 +516,7 @@ fn listen<R: Runtime>(app: AppHandle<R>, model: Arc<Model>, sound: Receiver<Vec<
 #[tauri::command]
 pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let handle = app.clone();
+    app.state::<Recite>().leaving.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let recite = handle.state::<Recite>();
         if recite.session.lock().map_err(|error| error.to_string())?.is_some() {
@@ -519,15 +524,26 @@ pub async fn recite_start<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         }
         #[cfg(mobile)]
         crate::phone::can_hear()?;
+        // Before the model: its seconds are not spent on a mic that is refused.
+        #[cfg(mobile)]
+        crate::phone::ask_for_mic(&handle)?;
         let model = load_model(&handle, &recite)?;
+        // Loading takes seconds, and the app may be left meanwhile: no mic opens behind it.
+        let has_left = || recite.leaving.load(Ordering::SeqCst);
+        if has_left() {
+            return Err("the app was left before the mic opened".to_string());
+        }
         #[cfg(mobile)]
         crate::phone::open_audio(&handle)?;
-        recite.leaving.store(false, Ordering::SeqCst);
         let (sound_tx, sound_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
         let rate = open_mic(sound_tx, stop_rx)?;
         let id = recite.sessions.fetch_add(1, Ordering::SeqCst) + 1;
         *recite.session.lock().map_err(|error| error.to_string())? = Some((id, stop_tx));
+        // Left before there was a session to stop: `recite_leave` marked it, and found none.
+        if has_left() {
+            recite_stop(handle.state::<Recite>());
+        }
         let worker = handle.clone();
         std::thread::Builder::new()
             .name("recite-hear".into())

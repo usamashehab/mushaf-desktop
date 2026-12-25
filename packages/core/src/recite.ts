@@ -20,7 +20,7 @@ export type WordGrade = 'ok' | 'unclear' | 'wrong' | 'missed'
 export interface Recital {
   /** For each expected word: how it was recited, or undefined if not reached yet. */
   grades: (WordGrade | undefined)[]
-  /** For a wrong word, what was heard in its place. */
+  /** What was heard in a word's place, or, of one that is right, the shorter word it was heard as, said fast. */
   heardAs: (string | undefined)[]
   /** How many expected words the reciter has reached. */
   reached: number
@@ -175,6 +175,7 @@ export function reciteIndex(searchText: SearchText, layout: PackLayout) {
 
     return mushafWords.get(key) ?? []
   }
+  let known: Set<string> | undefined
   const cache = new Map<string, ReciteWord[]>()
   const wordsOf = (index: number): ReciteWord[] => {
     const [surah, ayah, , text] = searchText.ayahs[index] as SearchText['ayahs'][number]
@@ -217,6 +218,27 @@ export function reciteIndex(searchText: SearchText, layout: PackLayout) {
 
       return words
     },
+    /** Whether the Quran has a word, as it is matched. */
+    hasWord(token: string): boolean {
+      known ??= new Set(searchText.ayahs.flatMap(([, , , text]) => text.split(/\s+/).map(reciteFold)))
+
+      return known.has(token)
+    },
+  }
+}
+
+/**
+ * A recital, with no benefit of the doubt where there is one: a word heard shorter than
+ * the text's is that word said fast, unless what was heard is a word of its own. "قتلوا"
+ * heard for "قاتلوا" may be either: unclear, never right.
+ */
+export function withDoubts(recital: Recital, hasWord: (token: string) => boolean): Recital {
+  const isDoubtful = (j: number) => recital.grades[j] === 'ok' && recital.heardAs[j] !== undefined && hasWord(recital.heardAs[j] as string)
+
+  return {
+    ...recital,
+    grades: recital.grades.map((grade, j) => (isDoubtful(j) ? 'unclear' : grade)),
+    heardAs: recital.heardAs.map((said, j) => (recital.grades[j] === 'ok' && !isDoubtful(j) ? undefined : said)),
   }
 }
 
@@ -253,6 +275,25 @@ const isNear = (heard: string, expected: string) => {
 
   return word.length >= 3 && word === loose(expected)
 }
+
+/**
+ * Whether what was heard is the text with nothing in it changed or added, only letters
+ * left out or run together: said fast. "المالك" is not "الملك" said fast.
+ */
+function isShortened(heard: string, expected: string): boolean {
+  let at = 0
+  for (const letter of once(heard)) {
+    at = once(expected).indexOf(letter, at) + 1
+    if (at === 0) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/** Letters as sounded: a long "a" however it is written, and a letter doubled where words meet said once. */
+const once = (letters: string) => letters.replaceAll('ى', 'ا').replace(/(.)\1+/g, '$1')
 
 // What each step of an alignment costs: a word heard as it is written, heard as it is
 // when said fast, words heard run together or split differently (two as one, one as
@@ -303,7 +344,7 @@ const groups = (tokens: string[]) =>
  * alignment of the two, the text read from its start to wherever the reciter has got to.
  * A word heard in place of another is wrong; one skipped is missed. A word heard as it
  * sounds said fast, or words run together or split differently, is right: the model
- * mishears those, not the reciter. Where it is a tie, a last word heard counts as extra
+ * mishears those, not the reciter; with a letter the text has not, it is unclear. Where it is a tie, a last word heard counts as extra
  * rather than as a mistake, until what follows settles it.
  */
 export function gradeRecital(expected: string[], heard: string[]): Recital {
@@ -521,15 +562,20 @@ function align(expected: string[], marked: string[], isFreeStart: boolean): Reci
     const group = i > 0 && j > 0 ? regrouping(i, j) : undefined
     if (i > 0 && j > 0 && here === at(i - 1, j - 1) + step(i, j)) {
       const cost = step(i, j)
-      grades[j - 1] = cost <= NEAR ? 'ok' : cost === UNCLEAR ? 'unclear' : 'wrong'
-      heardAs[j - 1] = cost <= NEAR ? undefined : heard[i - 1]
+      const said = heard[i - 1] as string
+      const isRight = cost === SAME || (cost === NEAR && isShortened(said, expected[j - 1] as string))
+      grades[j - 1] = isRight ? 'ok' : cost === NEAR || cost === UNCLEAR ? 'unclear' : 'wrong'
+      heardAs[j - 1] = cost === SAME ? undefined : said
       places[i - 1] = j - 1
       i--
       j--
     } else if (group) {
       const [k, l] = group
+      const said = heard.slice(i - k, i)
+      const isRight = isShortened(said.join(''), expected.slice(j - l, j).join(''))
       for (let x = 1; x <= l; x++) {
-        grades[j - x] = 'ok'
+        grades[j - x] = isRight ? 'ok' : 'unclear'
+        heardAs[j - x] = isRight ? undefined : said.join(' ')
       }
       for (let x = 1; x <= k; x++) {
         places[i - x] = j - 1
@@ -921,13 +967,13 @@ function beyond(careful: string[], last: string[]): string[] {
   return careful
 }
 
-/**
- * A stretch heard carefully at its pause: with the start the model may have dropped, from
- * what was settled before the pause, and without what the last stretch heard too.
- */
+// The ayahs of one word, but those that begin a surah with its letters.
+const ONE_WORD_AYAHS = new Set(['الرحمن', 'مدهامتان', 'الحاقة', 'القارعة', 'والطور', 'والفجر', 'والضحى', 'والعصر'].map(reciteFold))
+
 /**
  * One word heard on its own, or twice, like none of the text about where the reciter is: a breath,
- * a word said aside, or the model making a word of a noise, not the recital.
+ * a word said aside, or the model making a word of a noise, not the recital. Not one that
+ * is an ayah, plainly heard: that is another ayah said in place of this.
  */
 function isStray(words: string[], heard: string[][], expected: string[]): boolean {
   const said = new Set(words.map(plain))
@@ -935,12 +981,19 @@ function isStray(words: string[], heard: string[][], expected: string[]): boolea
     return false
   }
   const word = plain(words[0] as string)
+  if (ONE_WORD_AYAHS.has(word) && !words.some(isUnsure)) {
+    return false
+  }
   const at = gradeRecital(expected, withoutFormulas(heard.flat(), expected)).reached
   const near = expected.slice(Math.max(0, at - 5), at + 8)
 
   return !near.some(token => isAlike(word, token) || soundsLike(word, token) >= 0.5)
 }
 
+/**
+ * A stretch heard carefully at its pause: with the start the model may have dropped, from
+ * what was settled before the pause, and without what the last stretch heard too.
+ */
 export function followStretch(following: Following, text: string, expected: string[]): Following {
   const careful = wordsOf(text, expected)
   const heard = beyond(careful, following.hearing.last)
@@ -978,14 +1031,12 @@ export function recitalOf(following: Following, expected: string[]): Recital {
     return all
   }
   const done = gradeRecital(expected, stretches).reached
+  // Nor one the reciter has gone on past: shown before it is heard, it would be read.
   const isPending = (j: number) => j >= done && all.grades[j] !== 'ok'
-  // One the reciter has gone on past, with words heard right after it, is not hidden in
-  // among them: it shows as not clear yet, until the pause says how it was recited.
-  const lastRight = all.grades.lastIndexOf('ok')
 
   return {
     ...all,
-    grades: all.grades.map((grade, j) => (isPending(j) ? (j < lastRight && grade !== undefined ? 'unclear' : undefined) : grade)),
+    grades: all.grades.map((grade, j) => (isPending(j) ? undefined : grade)),
     heardAs: all.heardAs.map((said, j) => (isPending(j) ? undefined : said)),
   }
 }

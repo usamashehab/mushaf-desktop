@@ -3,6 +3,11 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'vitest'
 
 import {
+  DEFAULT_RECITER,
+  findReciters,
+  KNOWN_RECITERS,
+  RECITERS,
+  stepZoom,
   DEFAULT_SETTINGS,
   agentSettings,
   countPage,
@@ -173,11 +178,12 @@ describe('settings', () => {
     expect(migrateSettings({ theme: 'auto' }).theme).toBe('auto')
     const settings = migrateSettings({
       focusMode: true,
-      paper: { warmth: 2, dim: 'x' },
+      weight: 'bold',
       reading: { goal: 4.4, day: 'yesterday', today: [3, 3, 900, 1], streak: 2, streakDay: '2026-10-19', khatma: [5, 'x', 2] },
     })
     expect(settings.focusMode).toBe(true)
-    expect(settings.paper).toEqual({ warmth: 1, dim: 0 })
+    expect(settings.weight).toBe('bold')
+    expect(migrateSettings({ weight: 900, zoom: 0.5 })).toMatchObject({ weight: 'regular', zoom: 1 })
     expect(settings.reading).toEqual({ goal: 4, day: '', today: [1, 3], streak: 2, streakDay: '2026-10-19', khatma: [2, 5], khatmas: 0 })
   })
 })
@@ -224,6 +230,45 @@ describe('reading', () => {
   })
 })
 
+describe('the size of the text', () => {
+  test('steps up and down from any size, and stops at the ends', () => {
+    expect(stepZoom(1, 1)).toBe(1.15)
+    expect(stepZoom(1.2, 1)).toBe(1.3)
+    expect(stepZoom(1.2, -1)).toBe(1.15)
+    expect(stepZoom(3, 1)).toBe(3)
+    // Never smaller than the print: the page itself is what fits the window.
+    expect(stepZoom(1, -1)).toBe(1)
+  })
+
+  test('the moods, the fit and the speed are kept; unknown ones dropped', () => {
+    expect(migrateSettings({ theme: 'black', fit: 'width', speed: 1.25 })).toMatchObject({ theme: 'black', fit: 'width', speed: 1.25 })
+    expect(migrateSettings({ theme: 'pink', fit: 'height', speed: 7, zoom: 40 })).toMatchObject({ theme: DEFAULT_SETTINGS.theme, fit: 'auto', speed: 1, zoom: 3 })
+  })
+})
+
+describe('the reciters', () => {
+  test('each has its own id and names in both alphabets, and most have the whole Quran', () => {
+    expect(new Set(RECITERS.map(one => one.id)).size).toBe(RECITERS.length)
+    expect(RECITERS.length).toBeGreaterThan(200)
+    expect(RECITERS.every(one => /[ء-ي]/.test(one.nameArabic) && /[A-Za-z]/.test(one.nameLatin))).toBe(true)
+    expect(RECITERS.filter(one => one.missing.length === 0).length).toBeGreaterThan(150)
+    expect(KNOWN_RECITERS.every(id => RECITERS.some(one => one.id === id))).toBe(true)
+  })
+
+  test('found however the name is typed', () => {
+    expect(findReciters('الحصرى').some(one => one.id === 'mahmoud-husary/r1')).toBe(true)
+    for (const typed of ['alafasy', 'Al-Afasi', 'mishary afasy']) {
+      expect(findReciters(typed).some(one => one.id === DEFAULT_RECITER)).toBe(true)
+    }
+    for (const typed of ['husary', 'Hussari', 'khalil al-husary']) {
+      expect(findReciters(typed).some(one => one.id === 'mahmoud-husary/r1')).toBe(true)
+    }
+    // Loosely, but not so loosely that everyone is found.
+    expect(findReciters('husary').length).toBeLessThan(12)
+    expect(findReciters('zzzz')).toEqual([])
+  })
+})
+
 describe('tafsir and recitation', () => {
   test('ayahs step on across surahs, and stop at the first and the last', () => {
     expect(stepAyah(meta, { surah: 2, ayah: 286 }, 1)).toEqual({ surah: 3, ayah: 1 })
@@ -240,13 +285,18 @@ describe('tafsir and recitation', () => {
 
   test('the reciter, the tafsir and the last ayah are kept; unknown ones dropped', () => {
     expect(migrateSettings({ reciter: 'husary', tafsir: 'ibn-kathir-ar', lastAyah: { surah: 2, ayah: 255 }, pageSound: true })).toMatchObject({
-      reciter: 'husary',
+      // As it was called before there were hundreds of them.
+      reciter: 'mahmoud-husary/r1',
       tafsir: 'ibn-kathir-ar',
       lastAyah: { surah: 2, ayah: 255 },
       pageSound: true,
     })
+    expect(migrateSettings({ reciter: 'mahmoud-husary/r6', favoriteReciters: ['husary', 'someone', 'mahmoud-husary/r1', 'mahmoud-husary/r2'] })).toMatchObject({
+      reciter: 'mahmoud-husary/r6',
+      favoriteReciters: ['mahmoud-husary/r1', 'mahmoud-husary/r2'],
+    })
     expect(migrateSettings({ reciter: 'someone', tafsir: 'jalalayn', lastAyah: { surah: 115, ayah: 1 } })).toMatchObject({
-      reciter: 'alafasy',
+      reciter: DEFAULT_RECITER,
       tafsir: null,
       lastAyah: null,
     })

@@ -2441,6 +2441,7 @@ dependencies = [
  "block2",
  "chrono",
  "cpal",
+ "dispatch2",
  "futures-util",
  "mushaf-agents",
  "mushaf-engine",

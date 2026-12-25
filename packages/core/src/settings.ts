@@ -1,10 +1,17 @@
-import { RECITERS, TAFSIR_IDS, type ReciterId, type TafsirId } from './library.ts'
+import { DEFAULT_RECITER, reciterId, TAFSIR_IDS, type TafsirId } from './library.ts'
 import { clampPage, isPage } from './navigation.ts'
 import type { AyahRef } from './types.ts'
 
-/** The theme drawn; `auto` follows the system's light or dark. */
-export type Theme = 'day' | 'night' | 'sepia'
+/** The moods the page is drawn in, lightest to darkest: white, paper, soft green, night and black. */
+export const THEMES = ['day', 'sepia', 'green', 'blue', 'rose', 'night', 'forest', 'black'] as const
+export type Theme = (typeof THEMES)[number]
+/** `auto` follows the system's light or dark. */
 export type ThemeChoice = Theme | 'auto'
+/**
+ * How a page fills its view: the whole page in sight, or as wide as the view, scrolled
+ * down. `auto` shows the whole page, but fills the width of a phone on its side.
+ */
+export type Fit = 'auto' | 'page' | 'width'
 export type Spread = 'auto' | 'single' | 'double'
 export type Language = 'ar' | 'en'
 
@@ -52,20 +59,28 @@ export interface Settings {
   theme: ThemeChoice
   /** The bars fade once the mouse rests. */
   focusMode: boolean
-  /** How warm the paper is, and how much it is dimmed: 0–1 each. */
-  paper: { warmth: number; dim: number }
   reading: Reading
   /** The ayah the reader was last at, picked or heard, to come back to. */
   lastAyah: AyahRef | null
   /** The tafsir shown; null follows the interface language. */
   tafsir: TafsirId | null
-  reciter: ReciterId
+  /** The recitation listened to, by its id in `RECITERS`. */
+  reciter: string
+  /** The recitations starred, the last first. */
+  favoriteReciters: string[]
+  /** How fast a recitation plays: one of `SPEEDS`. */
+  speed: number
   /** A soft rustle as a page turns. */
   pageSound: boolean
   /** While reciting from memory, a quiet sound at a mistake: a word wrong, left out, or another ayah said. */
   reciteAlert: boolean
-  /** 1 fits the page to the window. */
+  /** While reciting from memory, each ayah's first word shows, to begin it by. */
+  reciteFirstWords: boolean
+  fit: Fit
+  /** How large the text is, times the print's: one of `ZOOMS`, or between two when pinched. */
   zoom: number
+  /** How heavy the text is drawn. */
+  weight: Weight
   spread: Spread
   language: Language
   /** The Mushaf pack the pages are drawn with. */
@@ -89,20 +104,39 @@ export interface Settings {
 
 export type OpenStyle = 'front' | 'behind' | 'notify'
 
+/** The steps of the text's size, and its bounds: at 1 the page is the print, line for line. */
+export const ZOOMS = [1, 1.15, 1.3, 1.5, 1.75, 2, 2.5, 3] as const
+export const WEIGHTS = ['light', 'regular', 'medium', 'bold'] as const
+export type Weight = (typeof WEIGHTS)[number]
+export const SPEEDS = [0.75, 0.9, 1, 1.1, 1.25, 1.5] as const
+
+/** The next size up or down from any size. */
+export function stepZoom(zoom: number, by: 1 | -1): number {
+  const next = by === 1 ? ZOOMS.find(step => step > zoom + 0.001) : ZOOMS.findLast(step => step < zoom - 0.001)
+
+  return next ?? clampZoom(zoom)
+}
+
+export const clampZoom = (zoom: number) => Math.min(ZOOMS.at(-1) ?? 3, Math.max(ZOOMS[0], zoom))
+
 export const DEFAULT_SETTINGS: Settings = {
   v: 1,
   page: 1,
   bookmarks: [],
   theme: 'day',
   focusMode: false,
-  paper: { warmth: 0, dim: 0 },
   reading: { goal: 0, day: '', today: [], streak: 0, streakDay: '', khatma: [], khatmas: 0 },
   lastAyah: null,
   tafsir: null,
-  reciter: 'alafasy',
+  reciter: DEFAULT_RECITER,
+  favoriteReciters: [],
+  speed: 1,
   pageSound: false,
   reciteAlert: true,
+  reciteFirstWords: false,
+  fit: 'auto',
   zoom: 1,
+  weight: 'regular',
   spread: 'auto',
   language: 'ar',
   pack: 'qcf-v2',
@@ -201,7 +235,6 @@ export function migrateSettings(stored: unknown): Settings {
     }
   }
   const alerts = isRecord(raw['alerts']) ? raw['alerts'] : {}
-  const paper = isRecord(raw['paper']) ? raw['paper'] : {}
 
   return {
     v: 1,
@@ -211,16 +244,22 @@ export function migrateSettings(stored: unknown): Settings {
           .map(bookmark)
           .filter((b, i, all): b is Bookmark => b !== undefined && all.findIndex(other => other?.id === b.id) === i)
       : [],
-    theme: pick(raw['theme'], ['day', 'night', 'sepia', 'auto'] as const, d.theme),
+    theme: pick(raw['theme'], [...THEMES, 'auto'] as const, d.theme),
     focusMode: boolean(raw['focusMode'], d.focusMode),
-    paper: { warmth: number(paper['warmth'], d.paper.warmth, 0, 1), dim: number(paper['dim'], d.paper.dim, 0, 1) },
     reading: reading(raw['reading']),
     lastAyah: ayahRef(raw['lastAyah']),
     tafsir: TAFSIR_IDS.includes(raw['tafsir'] as TafsirId) ? (raw['tafsir'] as TafsirId) : null,
-    reciter: pick(raw['reciter'], RECITERS, d.reciter),
+    reciter: reciterId(raw['reciter']) ?? d.reciter,
+    favoriteReciters: Array.isArray(raw['favoriteReciters'])
+      ? [...new Set(raw['favoriteReciters'].map(reciterId).filter((id): id is string => id !== undefined))]
+      : [],
+    speed: pick(raw['speed'], SPEEDS, d.speed),
     pageSound: boolean(raw['pageSound'], d.pageSound),
     reciteAlert: boolean(raw['reciteAlert'], d.reciteAlert),
-    zoom: number(raw['zoom'], d.zoom, 0.5, 3),
+    reciteFirstWords: boolean(raw['reciteFirstWords'], d.reciteFirstWords),
+    fit: pick(raw['fit'], ['auto', 'page', 'width'] as const, d.fit),
+    zoom: clampZoom(number(raw['zoom'], d.zoom, 0, Number.MAX_SAFE_INTEGER)),
+    weight: pick(raw['weight'], WEIGHTS, d.weight),
     spread: pick(raw['spread'], ['auto', 'single', 'double'] as const, d.spread),
     language: pick(raw['language'], ['ar', 'en'] as const, d.language),
     pack: typeof raw['pack'] === 'string' && raw['pack'] !== '' ? raw['pack'] : d.pack,

@@ -1,4 +1,4 @@
-import type { AyahRef, PackLayout, QuranMeta, ReciterId, SearchText, Settings, TafsirId } from '@mushaf/core'
+import type { AyahRef, PackLayout, QuranMeta, SearchText, Settings, TafsirId } from '@mushaf/core'
 import type { PackManifest } from '@mushaf/packs'
 
 /**
@@ -72,7 +72,7 @@ export interface TafsirPassage {
 /** A surah recited, with when each ayah and each of its words is heard. */
 export interface Recitation {
   audio: string
-  /** In order. ms from the audio's start. */
+  /** In the order heard, an ayah said twice there twice. ms from the audio's start. */
   ayahs: { ayah: number; from: number; to: number; words: { position: number; from: number; to: number }[] }[]
 }
 
@@ -81,7 +81,8 @@ export interface Library {
   tafsir(tafsir: TafsirId, ayah: AyahRef): Promise<TafsirPassage>
   /** An ayah's meaning in English (Saheeh International), as HTML. */
   translation(ayah: AyahRef): Promise<string>
-  recitation(reciter: ReciterId, surah: number): Promise<Recitation>
+  /** By the reciter's id in `RECITERS`. */
+  recitation(reciter: string, surah: number): Promise<Recitation>
 }
 
 /**

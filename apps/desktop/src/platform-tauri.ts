@@ -6,7 +6,7 @@ import type { Settings } from '@mushaf/core'
 import type { AgentAlert, AgentSession, AgentsBridge, Integration, Platform, ReciteBridge } from '@mushaf/reader'
 
 import { extraFontPath, pageFontPath, type FontFile } from './fonts.ts'
-import { quranComLibrary } from './library.ts'
+import { onlineLibrary } from './library.ts'
 
 const IS_ANDROID = import.meta.env['TAURI_ENV_PLATFORM'] === 'android'
 /** Built for a phone or a tablet, where no coding agents run. */
@@ -59,7 +59,13 @@ const recite: ReciteBridge = {
       stop()
     }
   },
-  start: () => invoke('recite_start'),
+  start: async () => {
+    await invoke('recite_start')
+    // Left while the mic was opening, and perhaps before the app's side was asked to: it closes.
+    if (IS_MOBILE && document.hidden) {
+      await invoke('recite_leave')
+    }
+  },
   stop: () => invoke('recite_stop'),
   chime: () => void invoke('recite_chime'),
   onHeard: listener => on<string>('recite-heard', listener),
@@ -107,7 +113,7 @@ export const tauriPlatform: Platform = {
   saveSettings: (settings: Settings) => invoke('save_settings', { settings }),
   ...(IS_MOBILE ? {} : { agents }),
   ...(IS_ANDROID ? { onBack } : {}),
-  library: quranComLibrary(),
+  library: onlineLibrary(),
   recite,
 }
 

@@ -1,0 +1,217 @@
+/* The text of the page: larger than the print, and heavier or lighter. */
+
+/* Made larger, the words run on to as many lines as they need, inside the page's own
+   frame: the frame, the surah's name and the page number stay as they are. */
+.mushaf-lines.is-flowing {
+  display: block;
+}
+
+.mushaf-lines.is-scrolling {
+  box-sizing: border-box;
+  overflow: hidden auto;
+  padding-block: 0.35em;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 35%, transparent) transparent;
+  /* Lines go under the frame's edge softly, not cut across. */
+  mask-image: linear-gradient(transparent, #000 0.45em, #000 calc(100% - 0.45em), transparent);
+}
+
+@media (hover: none) {
+  .mushaf-lines.is-scrolling {
+    scrollbar-width: none;
+  }
+}
+
+.mushaf-passage {
+  margin: 0;
+  line-height: 1.85;
+  text-align: justify;
+  text-align-last: right;
+  word-spacing: 0.04em;
+}
+
+.mushaf-passage.is-centred {
+  text-align: center;
+  text-align-last: center;
+}
+
+.mushaf-passage.ends-centred {
+  text-align-last: center;
+}
+
+.mushaf-passage .mushaf-word {
+  display: inline-block;
+  line-height: 1.35;
+}
+
+/* The page fonts have one weight: a line of the ink's own colour round each letter makes it
+   heavier, and one of the paper's, lighter. */
+.reader[data-weight='light'] :is(.mushaf-word:not(.mushaf-end), .mushaf-basmala-text) {
+  -webkit-text-stroke: 0.01em var(--paper);
+}
+
+.reader[data-weight='medium'] :is(.mushaf-word:not(.mushaf-end), .mushaf-basmala-text) {
+  -webkit-text-stroke: 0.014em currentColor;
+}
+
+.reader[data-weight='bold'] :is(.mushaf-word:not(.mushaf-end), .mushaf-basmala-text) {
+  -webkit-text-stroke: 0.028em currentColor;
+}
+
+.reader .mushaf-word.is-recite-hidden {
+  -webkit-text-stroke: 0;
+}
+
+/* ───────────── Text size and weight, in the display panel ───────────── */
+
+.reader .display-panel .display-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.display-heading button {
+  min-block-size: 32px;
+  padding-inline: 10px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.display-heading button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.display-size {
+  display: grid;
+  grid-template-columns: 48px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+}
+
+.display-size .is-smaller {
+  font-size: 17px;
+}
+
+.display-size .is-larger {
+  font-size: 28px;
+  line-height: 1;
+}
+
+.display-size button:disabled {
+  opacity: 0.4;
+}
+
+.display-size input {
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.display-size input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to left, var(--accent) var(--fill), var(--line) var(--fill));
+}
+
+.display-size input:dir(ltr)::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
+}
+
+.display-size input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  border: 3px solid var(--surface-solid);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.reader .display-segments.is-weights button {
+  font-size: 16px;
+}
+
+.reader .is-weights [data-weight='light'] {
+  font-weight: 300;
+}
+
+.reader .is-weights [data-weight='regular'] {
+  font-weight: 400;
+}
+
+.reader .is-weights [data-weight='medium'] {
+  font-weight: 600;
+}
+
+.reader .is-weights [data-weight='bold'] {
+  font-weight: 700;
+}
+
+/* ───────────── Reciting: the next word, large and always there ───────────── */
+
+.reader .dock.is-reciting .next-word {
+  flex: 1;
+  min-height: 58px;
+  gap: 10px;
+  border-radius: 14px;
+  font-size: 18px;
+  touch-action: manipulation;
+}
+
+.reader .dock.is-reciting .show-ayah {
+  flex: none;
+  min-height: 58px;
+  border-radius: 14px;
+}
+
+.dock.is-reciting .dock-actions {
+  flex: 0 0 340px;
+}
+
+.reader.is-phone.is-upright .dock.is-reciting {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px;
+}
+
+.reader.is-phone.is-upright .dock.is-reciting .dock-actions {
+  flex: none;
+}
+
+.reader.is-phone.is-upright .dock.is-reciting .show-ayah {
+  flex-direction: column;
+  gap: 1px;
+  min-width: 84px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.reader.is-phone.is-upright.is-reciting.has-dock .view {
+  --dock: calc(140px + var(--safe-bottom));
+}
+
+.reader.is-phone.is-sideways .dock.is-reciting :is(.next-word, .show-ayah) {
+  min-height: 46px;
+}
+
+/* The place of the next word is touched to show it. */
+.mushaf-word.is-recite-next {
+  cursor: pointer;
+}
+
+.recite-quiet {
+  padding-top: 4px;
+}
+
+.recite-quiet .settings-hint {
+  margin: 8px 0 0;
+  text-align: center;
+}

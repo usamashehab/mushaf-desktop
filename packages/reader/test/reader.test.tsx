@@ -50,22 +50,34 @@ afterEach(cleanup)
 
 describe('page geometry', () => {
   test('the font size fits the page to the tighter of width and height', () => {
-    const tall = fitFontSize({ width: 600, height: 4000, lineEm, pages: 1, zoom: 1 })
-    const wide = fitFontSize({ width: 4000, height: 800, lineEm, pages: 1, zoom: 1 })
+    const tall = fitFontSize({ width: 600, height: 4000, lineEm, pages: 1 })
+    const wide = fitFontSize({ width: 4000, height: 800, lineEm, pages: 1 })
     // The page, its margins and the cover either side, beside the page edges' 12px.
-    expect(tall).toBeCloseTo((600 - 24) / (lineEm * 1.07 + 3.2 + 1.5), 1)
+    expect(tall).toBeCloseTo((600 - 24) / (lineEm * 1.07 + 3.2 + 1), 1)
     expect(wide).toBeLessThan(800 / 30)
-    expect(fitFontSize({ width: 600, height: 4000, lineEm, pages: 1, zoom: 1.5 })).toBeCloseTo(tall * 1.5, 0)
   })
 
   test("on a phone the page fills the width, and its lines spread down the height", () => {
-    const { fontSize, box } = fitPhone({ width: 402, height: 778, lineEm, zoom: 1 })
+    const { fontSize, box } = fitPhone({ width: 402, height: 778, lineEm })
     expect(fontSize * (lineEm * 1.07 + 2 * box.padX)).toBeCloseTo(402, 0)
     expect(fontSize * (15 * box.pitch + box.head + box.foot)).toBeCloseTo(778, 0)
     // Short of height, the lines keep the print's spacing and the page narrows.
-    const short = fitPhone({ width: 402, height: 500, lineEm, zoom: 1 })
+    const short = fitPhone({ width: 402, height: 500, lineEm })
     expect(short.box.pitch).toBeCloseTo(1.8, 2)
     expect(short.fontSize).toBeLessThan(fontSize)
+  })
+
+  test('on its side, a phone shows the page as wide as the screen, scrolled down', () => {
+    const { fontSize, box } = fitPhone({ width: 750, height: 390, lineEm, fit: 'width' })
+    expect(fontSize * (lineEm * 1.07 + 2 * box.padX)).toBeCloseTo(750, 0)
+    expect(box.pitch).toBeCloseTo(1.8, 2)
+    expect(fontSize * 15 * box.pitch).toBeGreaterThan(390 * 2)
+  })
+
+  test('at a desk, a page as wide as a wide window stops short of too large to read', () => {
+    const at = (width: number) => fitFontSize({ width, height: 700, lineEm, pages: 1, fit: 'width' })
+    expect(at(800)).toBeGreaterThan(fitFontSize({ width: 800, height: 700, lineEm, pages: 1 }))
+    expect(at(2400)).toBe(at(1000))
   })
 
   test('two pages face each other only when the window is wide', () => {
@@ -166,6 +178,21 @@ describe('the reader', () => {
       return word
     })
 
+  test('the arrows up and down pick the ayah after and before, and Enter opens its menu', async () => {
+    render(<Reader data={data} platform={platform()} settings={{ page: 50, spread: 'single' }} />)
+    fireEvent.click(await wordOf('3:9'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(await wordOf('3:9'))
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    expect(activeAyahs()).toEqual(new Set(['3:8']))
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    expect(shownPages()).toEqual([51])
+    await waitFor(() => expect(activeAyahs()).toEqual(new Set(['3:10'])))
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(screen.getByRole('menu').contains(document.activeElement)).toBe(true)
+  })
+
   test('a click picks an ayah; a second click, or one off the book, lets it go', async () => {
     render(<Reader data={data} platform={platform()} settings={{ page: 50, spread: 'single' }} />)
     const word = await wordOf('3:5')
@@ -193,7 +220,7 @@ describe('the reader', () => {
   test('a sideways drag turns the page, rightward to the next, and picks no ayah', async () => {
     render(<Reader data={data} platform={platform()} settings={{ page: 50, spread: 'single' }} />)
     const drag = (target: HTMLElement, dx: number, dy = 0) => {
-      fireEvent.pointerDown(target, { button: 0, clientX: 500, clientY: 400 })
+      fireEvent.pointerDown(target, { button: 0, isPrimary: true, clientX: 500, clientY: 400 })
       fireEvent.pointerMove(window, { clientX: 500 + dx, clientY: 400 + dy })
       fireEvent.pointerUp(window, { clientX: 500 + dx, clientY: 400 + dy })
       fireEvent.click(target)
@@ -283,7 +310,7 @@ describe('the reader', () => {
     })
     const show = () => render(<Reader data={data} platform={platform()} settings={{ page: 50 }} />)
     const areBarsAway = () => document.querySelector('.reader')!.classList.contains('is-bare')
-    const press = (target: Element) => fireEvent.pointerDown(target, { button: 0, clientX: 200, clientY: 400 })
+    const press = (target: Element) => fireEvent.pointerDown(target, { button: 0, isPrimary: true, clientX: 200, clientY: 400 })
     const lift = (target: Element, x = 200) => {
       fireEvent.pointerMove(window, { clientX: x, clientY: 400 })
       fireEvent.pointerUp(window, { clientX: x, clientY: 400 })
@@ -388,11 +415,23 @@ describe('the reader', () => {
     expect(where.saved.at(-1)?.reading).toMatchObject({ today: [77], khatma: [77] })
   })
 
-  test('the paper warms from the settings', () => {
-    render(<Reader data={data} platform={platform()} settings={{ language: 'en' }} />)
-    fireEvent.click(screen.getByTitle('Settings'))
-    fireEvent.change(screen.getByLabelText('Paper warmth'), { target: { value: '0.5' } })
-    expect(document.querySelector<HTMLElement>('.reader')?.style.getPropertyValue('--warmth')).toBe('0.5')
+  test('larger text runs on inside the same page, every word of it in order', async () => {
+    const { rerender } = render(<Reader data={data} platform={platform()} settings={{ page: 562, spread: 'single' }} />)
+    await waitFor(() => expect(document.querySelectorAll('.mushaf-word').length).toBeGreaterThan(100))
+    const words = () => [...document.querySelectorAll<HTMLElement>('.mushaf-word')].map(word => word.dataset['text'])
+    const page = document.querySelector<HTMLElement>('.mushaf-page')
+    const printed = words()
+    const size = page?.style.fontSize
+    fireEvent.keyDown(window, { key: '+' })
+    fireEvent.keyDown(window, { key: '+' })
+    expect(document.querySelector('.mushaf-lines')).toHaveClass('is-scrolling')
+    expect(words()).toEqual(printed)
+    expect(page?.style.fontSize).toBe(size)
+    expect(document.querySelectorAll('.mushaf-surah-header')).toHaveLength(1)
+    fireEvent.keyDown(window, { key: '-' })
+    fireEvent.keyDown(window, { key: '-' })
+    expect(document.querySelector('.mushaf-lines')).not.toHaveClass('is-flowing')
+    rerender(<div />)
   })
 
   test('bookmarks are listed, and one removed comes back with undo', async () => {
@@ -640,7 +679,7 @@ describe('tafsir and recitation', () => {
       fireEvent.click(await wordOf('3:9'))
       fireEvent.click(screen.getByRole('menuitem', { name: /استمع/ }))
       await waitFor(() => expect(play).toHaveBeenCalled())
-      expect(where.library.recitation).toHaveBeenCalledWith('husary', 3)
+      expect(where.library.recitation).toHaveBeenCalledWith('mahmoud-husary/r1', 3)
       expect(screen.getByRole('region', { name: 'التلاوة' })).toHaveTextContent('محمود خليل الحصري')
 
       // Dropped, the seek is made again once the length is known; 3:8 is never lit on the way.
@@ -683,6 +722,140 @@ describe('tafsir and recitation', () => {
         Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', currentTime)
       }
     }
+  })
+
+  describe('the player', () => {
+    // Three ayahs of 1 s each: what the audio plays is moved on by the test.
+    const audio = { now: 0, isPaused: true, hasEnded: false, player: undefined as HTMLMediaElement | undefined }
+    const spies: { mockRestore: () => void }[] = []
+    const properties = ['currentTime', 'ended', 'readyState'] as const
+    const kept = properties.map(name => [name, Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, name)] as const)
+    beforeEach(() => {
+      Object.assign(audio, { now: 0, isPaused: true, hasEnded: false })
+      spies.push(
+        vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+          audio.player = this
+          audio.isPaused = false
+          audio.hasEnded = false
+          this.dispatchEvent(new Event('play'))
+        }),
+        vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+          audio.isPaused = true
+          this.dispatchEvent(new Event('pause'))
+        }),
+      )
+      const define = (name: string, descriptor: PropertyDescriptor) => Object.defineProperty(HTMLMediaElement.prototype, name, { configurable: true, ...descriptor })
+      define('currentTime', { get: () => audio.now, set: (value: number) => Object.assign(audio, { now: value, hasEnded: false }) })
+      define('ended', { get: () => audio.hasEnded })
+      define('readyState', { get: () => 4 })
+    })
+    afterEach(() => {
+      cleanup()
+      spies.splice(0).forEach(spy => spy.mockRestore())
+      kept.forEach(([name, descriptor]) => descriptor && Object.defineProperty(HTMLMediaElement.prototype, name, descriptor))
+    })
+    const reach = (seconds: number) => {
+      audio.now = seconds
+      act(() => void audio.player?.dispatchEvent(new Event('timeupdate')))
+    }
+    const timed = (ayahs: number[]): Recitation => ({ audio: 'https://audio.test/112.mp3', ayahs: ayahs.map(ayah => ({ ayah, from: ayah * 1000, to: ayah * 1000 + 1000, words: [] })) })
+    const listenTo = async (ayah: string, ayahs = [1, 2, 3, 4]) => {
+      const library = withLibrary({ recitation: vi.fn(async () => timed(ayahs)) })
+      render(<Reader data={data} platform={library} settings={{ page: 604, spread: 'single' }} />)
+      fireEvent.click(await wordOf(ayah))
+      fireEvent.click(screen.getByRole('menuitem', { name: /استمع/ }))
+      await waitFor(() => expect(audio.isPaused).toBe(false))
+
+      return library
+    }
+    const player = () => screen.getByRole('region', { name: 'التلاوة' })
+    const options = () => fireEvent.click(screen.getByRole('button', { name: 'خيارات الاستماع' }))
+
+    test('a passage is heard whole, from its start, as often as asked, then it ends', async () => {
+      await listenTo('112:3')
+      expect(audio.now).toBe(3)
+      options()
+      fireEvent.click(screen.getByRole('button', { name: 'مقطع' }))
+      fireEvent.change(screen.getByLabelText('من آية'), { target: { value: '2' } })
+      await waitFor(() => expect(audio.now).toBe(2))
+      fireEvent.click(screen.getByRole('button', { name: '٢' }))
+      expect(player()).toHaveTextContent('٢')
+      reach(3.5)
+      expect(player()).toHaveTextContent('الإخلاص · ٣')
+      reach(4.01)
+      expect(audio.now).toBe(2)
+      reach(4.01)
+      expect(screen.queryByRole('region', { name: 'التلاوة' })).not.toBeInTheDocument()
+      expect(audio.isPaused).toBe(true)
+    })
+
+    test('the last ayah said again as the audio ends is said once for each time asked', async () => {
+      await listenTo('112:4')
+      options()
+      fireEvent.click(screen.getByRole('button', { name: 'الآية' }))
+      fireEvent.click(screen.getByRole('button', { name: '٢' }))
+      audio.hasEnded = true
+      reach(5)
+      // Sent back already, the end of the audio is told late.
+      act(() => void audio.player?.dispatchEvent(new Event('ended')))
+      expect(audio.now).toBe(4)
+      expect(audio.isPaused).toBe(false)
+      expect(player()).toHaveTextContent('الإخلاص · ٤')
+    })
+
+    test('paused, another reciter waits at the same ayah', async () => {
+      const library = await listenTo('112:2')
+      fireEvent.click(screen.getByRole('button', { name: 'أوقف مؤقتًا' }))
+      fireEvent.click(screen.getByTitle('اختر القارئ'))
+      fireEvent.click(screen.getAllByRole('button', { name: 'محمود خليل الحصري' })[0] as HTMLElement)
+      await waitFor(() => expect(library.library.recitation).toHaveBeenLastCalledWith('mahmoud-husary/r1', 112))
+      await act(async () => {})
+      expect(audio.isPaused).toBe(true)
+      expect(audio.now).toBe(2)
+      fireEvent.click(screen.getByRole('button', { name: 'تابع التلاوة' }))
+      expect(audio.isPaused).toBe(false)
+    })
+
+    test('while another reciter loads, play waits for them', async () => {
+      const library = await listenTo('112:2')
+      let load = (_: Recitation) => {}
+      vi.mocked(library.library.recitation).mockImplementation(() => new Promise(resolve => (load = resolve)))
+      fireEvent.click(screen.getByRole('button', { name: 'أوقف مؤقتًا' }))
+      fireEvent.click(screen.getByTitle('اختر القارئ'))
+      fireEvent.click(screen.getAllByRole('button', { name: 'محمود خليل الحصري' })[0] as HTMLElement)
+      fireEvent.click(screen.getByRole('button', { name: 'تابع التلاوة' }))
+      expect(audio.isPaused).toBe(true)
+      await act(async () => load({ ...timed([1, 2, 3, 4]), audio: 'https://audio.test/husary.mp3' }))
+      expect(audio.isPaused).toBe(false)
+      expect(audio.player).toHaveAttribute('src', 'https://audio.test/husary.mp3')
+    })
+
+    test('a passage the recording does not have is said so, not played on without end', async () => {
+      await listenTo('112:3', [1, 3, 4])
+      options()
+      fireEvent.click(screen.getByRole('button', { name: 'مقطع' }))
+      fireEvent.change(screen.getByLabelText('من آية'), { target: { value: '2' } })
+      fireEvent.change(screen.getByLabelText('إلى آية'), { target: { value: '2' } })
+      expect(await screen.findByText(/هذه الآية ليست في تسجيل/)).toBeInTheDocument()
+      expect(audio.isPaused).toBe(true)
+    })
+
+    test('an ayah a recording leaves out is passed over', async () => {
+      await listenTo('112:2', [1, 3, 4])
+      expect(audio.now).toBe(3)
+    })
+  })
+
+  test('a reciter who has not recorded the surah says so, and offers the others', async () => {
+    const where = withLibrary()
+    // Ibrahim Al-Jebreen has 107 surahs, without Al-Ma'idah.
+    render(<Reader data={data} platform={where} settings={{ page: 106, spread: 'single', reciter: 'ibrahim-jibreen/r1' }} />)
+    fireEvent.click(await wordOf('5:1'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /استمع/ }))
+    expect(await screen.findByText(/لا توجد سورة المائدة/)).toBeInTheDocument()
+    expect(where.library.recitation).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'اختر القارئ' }))
+    expect(screen.getByRole('complementary', { name: 'اختر القارئ' })).toBeInTheDocument()
   })
 
   test('opened again, the reader shows the ayah it stopped at', async () => {
@@ -732,22 +905,31 @@ describe('reciting from memory', () => {
       bridge,
       hear: (text: string) => act(() => heard.forEach(listener => listener(text))),
       hearSoFar: (text: string) => act(() => hearing.forEach(listener => listener(text))),
+      fail: (error: string) => act(() => ended.forEach(listener => listener(error))),
     }
   }
 
   const reciteFrom = async (ayah: string) => {
     await waitFor(() => expect(wordsOf(ayah).length).toBeGreaterThan(0))
     fireEvent.click(wordsOf(ayah)[0] as HTMLElement)
-    fireEvent.click(screen.getByRole('menuitem', { name: /سمِّع من حفظك/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /سمِّع من هنا/ }))
   }
+  const begin = async () => {
+    const button = await screen.findByRole('button', { name: 'ابدأ التسميع' })
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+  }
+  const dock = () => screen.getByRole('region', { name: 'التسميع' })
+  const review = () => screen.getByRole('complementary', { name: 'التسميع من الحفظ' })
 
   test('the text hides from the ayah on, and each word shows as it is heard: right, wrong or missed', async () => {
     const { bridge, hear } = fakeRecite()
     render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
     await reciteFrom('67:1')
+    await begin()
     await waitFor(() => expect(bridge.start).toHaveBeenCalled())
     // The mic open, nothing heard yet: the moment to begin, said plainly.
-    await waitFor(() => expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('ابدأ الآن: التسميع من'))
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن: التسميع من'))
     expect(wordsOf('67:1').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
     expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-hidden'))).toBe(true)
 
@@ -770,13 +952,14 @@ describe('reciting from memory', () => {
     // Stopped, it says how it went and shows the rest of the text again.
     fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
     expect(bridge.stop).toHaveBeenCalled()
-    await waitFor(() => expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('سمّعت إلى'))
-    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('خطأ ١')
-    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('فائت ١')
+    await waitFor(() => expect(review()).toHaveTextContent('من ١ إلى ٢'))
+    expect(review()).toHaveTextContent('خطأ ١')
+    expect(review()).toHaveTextContent('فائت ١')
+    expect(review()).toHaveTextContent('سُمع: وخلق')
     expect(wordsOf('67:3').some(word => word.classList.contains('is-recite-hidden'))).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }))
-    expect(screen.queryByRole('region', { name: 'التسميع' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'تم' }))
+    expect(screen.queryByRole('complementary', { name: 'التسميع من الحفظ' })).not.toBeInTheDocument()
     expect(document.querySelector('[class*="is-recite-"]')).toBeNull()
   })
 
@@ -784,6 +967,7 @@ describe('reciting from memory', () => {
     const { bridge, hear, hearSoFar } = fakeRecite()
     render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
     await reciteFrom('67:1')
+    await begin()
     await waitFor(() => expect(bridge.start).toHaveBeenCalled())
     const first = () => wordsOf('67:1').map(word => (word.classList.contains('is-recite-ok') ? 'ok' : 'hidden'))
 
@@ -804,6 +988,7 @@ describe('reciting from memory', () => {
     const { bridge, hear } = fakeRecite()
     render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
     await reciteFrom('67:1')
+    await begin()
     await waitFor(() => expect(bridge.start).toHaveBeenCalled())
 
     hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
@@ -826,17 +1011,283 @@ describe('reciting from memory', () => {
     render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
     await reciteFrom('67:1')
     const download = await screen.findByRole('button', { name: /حمِّل/ })
-    expect(bridge.start).not.toHaveBeenCalled()
-    expect(screen.getByRole('region', { name: 'التسميع' })).toHaveTextContent('١٦٧ م.ب')
+    expect(review()).toHaveTextContent('١٦٧ م.ب')
     fireEvent.click(download)
+    // Downloaded, it waits to be asked: the reciter may not be ready.
+    await begin()
     await waitFor(() => expect(bridge.start).toHaveBeenCalled())
     expect(bridge.download).toHaveBeenCalled()
   })
 
-  test('without a mic to hear, there is no reciting to offer', async () => {
+  test('the next word, or the ayah, is shown on asking, and never counted as right', async () => {
+    const { bridge, hear } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('تبارك الذي')
+    fireEvent.click(screen.getByRole('button', { name: 'الكلمة التالية' }))
+    const first = wordsOf('67:1')
+    expect(first[2]).toHaveClass('is-recite-shown', 'is-recite-helped')
+    expect(first[3]).toHaveClass('is-recite-hidden')
+    // Asked again before it is said, the word after.
+    fireEvent.keyDown(window, { key: 'h' })
+    expect(first[3]).toHaveClass('is-recite-shown')
+    expect(first[4]).toHaveClass('is-recite-hidden')
+
+    hear('بيده الملك وهو على كل شيء قدير')
+    expect(first[2]).toHaveClass('is-recite-ok', 'is-recite-helped')
+    expect(dock()).toHaveTextContent('أخطاء ٠')
+    expect(dock()).toHaveTextContent('بمساعدة ٢')
+
+    // The rest of the next ayah, read rather than recited: helped with, not a mistake.
+    fireEvent.click(screen.getByRole('button', { name: 'أظهر الآية' }))
+    expect(wordsOf('67:2').every(word => word.classList.contains('is-recite-shown'))).toBe(true)
+    expect(wordsOf('67:3')[0]).toHaveClass('is-recite-hidden')
+    hear('الذي خلق سبع سماوات طباقا ما ترى في خلق الرحمن من تفاوت')
+    expect(dock()).toHaveTextContent('أخطاء ٠')
+    expect(bridge.chime).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => expect(review()).toHaveTextContent(`بمساعدة ${wordsOf('67:2').length + 2 === 16 ? '١٦' : ''}`))
+    expect(review()).not.toHaveTextContent('فائت')
+  })
+
+  test("reaching the range's last word ends the recital, and an ayah of its review can be recited again", async () => {
+    const { bridge, hear } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '2' } })
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    // Outside the range nothing is hidden.
+    expect(wordsOf('67:3')[0]).not.toHaveClass('is-recite-hidden')
+    hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    expect(bridge.stop).not.toHaveBeenCalled()
+    hear('الذي خلق الموت والحياة ليبلوكم أيكم أحسن عملا وهو العزيز الغفور')
+    expect(bridge.stop).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(review()).toHaveTextContent('خطأ ١'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'أعد تسميع الآية' }))
+    await waitFor(() => expect(bridge.start).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    expect(wordsOf('67:2')[0]).not.toHaveClass('is-recite-hidden')
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    // The first result stands; beside it, how it went this time.
+    await waitFor(() => expect(review()).toHaveTextContent('أصبت هذه المرة'))
+    expect(review()).toHaveTextContent('خطأ ١')
+  })
+
+  test("each ayah's first word can show from the start, and says nothing of what is remembered", async () => {
+    const { bridge, hear } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single', reciteFirstWords: true }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    expect(wordsOf('67:3')[0]).toHaveClass('is-recite-shown')
+    expect(wordsOf('67:3')[1]).toHaveClass('is-recite-hidden')
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    expect(dock()).toHaveTextContent('بمساعدة ٠')
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => expect(review()).toHaveTextContent('صحيح ٨'))
+    // Stopped short of the range's end, it is not all of it that was flawless.
+    expect(review()).toHaveTextContent('بلا خطأ فيما سمّعت')
+  })
+
+  test('an ayah recited again and stopped before its mistake is not set right', async () => {
+    const { bridge, hear } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.click(await screen.findByRole('button', { name: 'أعد تسميع الآية' }))
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('تبارك الذي')
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => expect(review()).toHaveTextContent('سُمع: وخلق'))
+    expect(review()).not.toHaveTextContent('أصبت هذه المرة')
+  })
+
+  test('given up while its mic opens, a recital leaves the next one its own', async () => {
+    const { bridge, hear } = fakeRecite()
+    const opened: (() => void)[] = []
+    bridge.start.mockImplementation(() => new Promise<void>(resolve => opened.push(resolve)))
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(opened).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
+    expect(screen.queryByRole('region', { name: 'التسميع' })).not.toBeInTheDocument()
+
+    await reciteFrom('67:2')
+    await begin()
+    // The first mic is waited for, and closed, before the second is asked for.
+    expect(bridge.start).toHaveBeenCalledTimes(1)
+    await act(async () => opened[0]?.())
+    expect(bridge.stop).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(opened).toHaveLength(2))
+    await act(async () => opened[1]?.())
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('الذي خلق الموت')
+    expect(wordsOf('67:2')[2]).toHaveClass('is-recite-ok')
+  })
+
+  /** Reciting 67:1, with the settings given. */
+  const reciting = async (settings: object = {}) => {
+    const fake = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: fake.bridge }} settings={{ page: 562, spread: 'single', ...settings }} />)
+    await reciteFrom('67:1')
+    fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '1' } })
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+
+    return fake
+  }
+
+  test('a word gone past stays hidden until the pause; one that showed and was then not heard was read, not remembered', async () => {
+    const { hear, hearSoFar } = await reciting()
+    hearSoFar('تبارك الذي الملك وهو على كل')
+    expect(wordsOf('67:1')[2]).toHaveClass('is-recite-hidden')
+    expect(wordsOf('67:1')[0]).toHaveClass('is-recite-ok')
+    // At the pause, none of it was heard.
+    hear('')
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    await waitFor(() => expect(review()).toHaveTextContent(/بمساعدة [^٠]/))
+    expect(review()).not.toHaveTextContent('أحسنت')
+  })
+
+  test('an ayah set right, then said wrong, is not right any more', async () => {
+    const { hear } = await reciting()
+    hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    fireEvent.click(await screen.findByRole('button', { name: 'أعد تسميع الآية' }))
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    await waitFor(() => expect(review()).toHaveTextContent('أصبت هذه المرة'))
+    fireEvent.click(screen.getByRole('button', { name: 'أعد تسميع الآية' }))
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('قل هو الله أحد')
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => expect(review()).toHaveTextContent('سُمع: وخلق'))
+    expect(review()).not.toHaveTextContent('أصبت هذه المرة')
+  })
+
+  test("an ayah's given first word, said wrong, can be set right", async () => {
+    const { hear } = await reciting({ reciteFirstWords: true })
+    hear('كتاب الذي بيده الملك وهو على كل شيء قدير')
+    fireEvent.click(await screen.findByRole('button', { name: 'أعد تسميع الآية' }))
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('تبارك الذي بيده الملك وهو على كل شيء قدير')
+    await waitFor(() => expect(review()).toHaveTextContent('أصبت هذه المرة'))
+  })
+
+  test('a word put in is told, and spoils the praise', async () => {
+    const { hear } = await reciting()
+    hear('تبارك الذي بيده كتاب الملك وهو على كل شيء قدير')
+    await waitFor(() => expect(review()).toHaveTextContent('سُمع ما ليس هنا: «كتاب»'))
+    expect(review()).not.toHaveTextContent('أحسنت')
+  })
+
+  test('only another ayah heard is said so, not that nothing was', async () => {
+    const { hear } = await reciting()
+    hear('قل هو الله أحد')
+    fireEvent.keyDown(window, { key: 'r' })
+    await waitFor(() => expect(review()).toHaveTextContent('لم تطابق التلاوة هذا المقطع'))
+  })
+
+  test('a mic that fails as it opens does not leave the dock waiting', async () => {
+    const { bridge, fail } = fakeRecite()
+    let open = () => {}
+    bridge.start.mockImplementation(() => new Promise<void>(resolve => (open = resolve)))
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(bridge.start).toHaveBeenCalled())
+    fail('no input device')
+    await act(async () => open())
+    expect(await screen.findByRole('alert')).toHaveTextContent('no input device')
+    expect(screen.queryByRole('region', { name: 'التسميع' })).not.toBeInTheDocument()
+  })
+
+  test('a mic that is refused is said so in the reader’s own words, and the range kept', async () => {
+    const { bridge } = fakeRecite()
+    bridge.start.mockRejectedValue('the microphone is not allowed: turn it on in Settings')
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:3')
+    fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '4' } })
+    await begin()
+    expect(await screen.findByRole('alert')).toHaveTextContent('الميكروفون غير مسموح للمصحف')
+    expect(screen.getByLabelText('من آية')).toHaveValue('3')
+    expect(screen.getByLabelText('إلى آية')).toHaveValue('4')
+  })
+
+  test('an ayah recited again, given up as its mic opens, leaves the review as it was', async () => {
+    const { bridge, hear } = await reciting()
+    hear('تبارك الذي بيده الملك وخلق على كل شيء قدير')
+    const again = await screen.findByRole('button', { name: 'أعد تسميع الآية' })
+    bridge.start.mockImplementation(() => new Promise<void>(() => {}))
+    fireEvent.click(again)
+    await waitFor(() => expect(dock()).toHaveTextContent('انتظر'))
+    // The key for the review does nothing while the mic is wanted.
+    fireEvent.keyDown(window, { key: 'r' })
+    fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
+    await waitFor(() => expect(review()).toHaveTextContent('سُمع: وخلق'))
+    expect(review()).toHaveTextContent('خطأ ١')
+  })
+
+  test('a recital cut off by a failure is not praised', async () => {
+    const { bridge, hear, fail } = fakeRecite()
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('ابدأ الآن'))
+    hear('تبارك الذي بيده الملك')
+    fail('the microphone was taken')
+    await waitFor(() => expect(review()).toHaveTextContent('the microphone was taken'))
+    expect(review()).not.toHaveTextContent('بلا خطأ')
+  })
+
+  test('a mic that will not open says why, in place of a recital', async () => {
+    const { bridge } = fakeRecite()
+    bridge.start.mockRejectedValueOnce('no microphone found')
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    expect(await screen.findByRole('alert')).toHaveTextContent('no microphone found')
+    expect(document.querySelector('.is-recite-hidden')).toBeNull()
+  })
+
+  test('the next word is there to ask for while the mic is still opening', async () => {
+    const { bridge } = fakeRecite()
+    bridge.start.mockImplementation(() => new Promise<void>(() => {}))
+    render(<Reader data={data} platform={{ ...platform(), recite: bridge }} settings={{ page: 562, spread: 'single' }} />)
+    await reciteFrom('67:1')
+    await begin()
+    await waitFor(() => expect(dock()).toHaveTextContent('انتظر'))
+    fireEvent.click(screen.getByRole('button', { name: 'الكلمة التالية' }))
+    expect(wordsOf('67:1')[0]).toHaveClass('is-recite-shown')
+    expect(wordsOf('67:1')[1]).toHaveClass('is-recite-next')
+  })
+
+  test('without a mic, the reciter shows each word themself, by the button or by touching its place', async () => {
     render(<Reader data={data} platform={platform()} settings={{ page: 562, spread: 'single' }} />)
-    await waitFor(() => expect(wordsOf('67:1').length).toBeGreaterThan(0))
-    fireEvent.click(wordsOf('67:1')[0] as HTMLElement)
-    expect(screen.queryByRole('menuitem', { name: /سمِّع/ })).not.toBeInTheDocument()
+    await reciteFrom('67:1')
+    expect(screen.queryByRole('button', { name: 'ابدأ التسميع' })).not.toBeInTheDocument()
+    fireEvent.change(await screen.findByLabelText('إلى آية'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'راجع بلا ميكروفون' }))
+    await waitFor(() => expect(wordsOf('67:1')[0]).toHaveClass('is-recite-next'))
+    fireEvent.click(screen.getByRole('button', { name: 'الكلمة التالية' }))
+    expect(wordsOf('67:1')[0]).not.toHaveClass('is-recite-hidden')
+    // Every word is one shown here: none is marked as help.
+    expect(wordsOf('67:1')[0]).not.toHaveClass('is-recite-helped')
+    fireEvent.click(wordsOf('67:1')[1] as HTMLElement)
+    expect(wordsOf('67:1')[1]).not.toHaveClass('is-recite-hidden')
+    expect(wordsOf('67:1')[2]).toHaveClass('is-recite-next')
+    fireEvent.click(screen.getByRole('button', { name: 'أظهر الآية' }))
+    expect(dock()).toHaveTextContent('تمّ المقطع')
+    expect(screen.getByRole('button', { name: 'الكلمة التالية' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'أنهِ التسميع' }))
+    expect(wordsOf('67:1')[0]).not.toHaveClass('is-recite-ok')
   })
 })

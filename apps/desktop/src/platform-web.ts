@@ -3,7 +3,7 @@ import type { Platform } from '@mushaf/reader'
 
 import { demoAgents } from './agents-demo.ts'
 import { extraFontPath, pageFontPath } from './fonts.ts'
-import { quranComLibrary } from './library.ts'
+import { onlineLibrary } from './library.ts'
 import { demoRecite } from './recite-demo.ts'
 
 const KEY = 'mushaf.settings'
@@ -26,7 +26,7 @@ export const webPlatform: Platform = {
       // Private windows may refuse storage; the reader keeps working without it.
     }
   },
-  library: quranComLibrary(),
+  library: onlineLibrary(),
   ...(new URLSearchParams(location.search).get('agents') === 'demo' ? { agents: demoAgents() } : {}),
   ...(new URLSearchParams(location.search).get('recite') === 'demo' ? { recite: demoRecite() } : {}),
 }

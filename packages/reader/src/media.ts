@@ -18,5 +18,8 @@ export function useMedia(query: string): boolean {
   return matches
 }
 
-/** A phone: narrow, and touched rather than pointed at. A narrow window on a computer is not one. */
-export const usePhone = () => useMedia('(max-width: 560px) and (hover: none)')
+/** A phone, upright or on its side: small, and touched rather than pointed at. A small window on a computer is not one. */
+export const usePhone = () => useMedia('(hover: none) and ((max-width: 560px) or (max-height: 500px))')
+
+/** On its side. */
+export const useSideways = () => useMedia('(orientation: landscape)')

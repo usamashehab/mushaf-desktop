@@ -1,0 +1,293 @@
+.reciter-picker,
+.display-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.reciter-list,
+.display-panel {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.reciter-picker .reciter-search {
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.reciter-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.reciter-filters {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 10px;
+  border-block-end: 1px solid var(--line);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.reciter-filters button,
+.reciter-row button,
+.display-panel button:not([role='switch']) {
+  border: 0;
+  background: transparent;
+  border-radius: 9px;
+  cursor: pointer;
+  min-block-size: 44px;
+}
+
+.reciter-filters button {
+  flex: 1 0 auto;
+  min-inline-size: 44px;
+  padding-inline: 7px;
+  font-size: 13px;
+  border-radius: 22px;
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.reciter-filters button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.reciter-list {
+  flex: 1;
+  padding: 0 10px 16px;
+}
+
+.reciter-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.reciter-list h3,
+.reciter-heading span,
+.reciter-credit {
+  margin: 0;
+  padding: 16px 8px 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reciter-credit {
+  border-block-start: 1px solid var(--line);
+  margin-block-start: 12px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.reciter-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 54px;
+  padding-block: 1px;
+}
+
+.reciter-row .reciter-choice {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  gap: 6px;
+  padding: 6px 9px;
+  line-height: 1.5;
+}
+
+.reciter-check {
+  flex: 0 0 19px;
+  display: grid;
+  color: var(--accent);
+}
+
+.reciter-name {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.reciter-detail {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.reciter-choice[data-missing='true'] .reciter-name {
+  color: var(--muted);
+}
+
+.reciter-choice[data-missing='true'] .reciter-detail {
+  color: var(--mark-unclear);
+}
+
+.reciter-row .reciter-choice[aria-pressed='true'] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.reciter-row .reciter-star {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  color: var(--muted);
+}
+
+.reciter-row .reciter-star[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.reciter-row button:focus-visible {
+  outline-offset: -2px;
+}
+
+.display-panel {
+  padding: 16px;
+  gap: 18px;
+}
+
+.display-panel section + section {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--line);
+}
+
+.display-panel section h3 {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.display-segments {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--hover);
+}
+
+.display-panel .display-segments button {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  font-size: 13px;
+}
+
+.display-panel .display-segments button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--surface-solid);
+  box-shadow: 0 1px 3px var(--line);
+  font-weight: 600;
+}
+
+.display-moods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.display-panel .display-moods button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 7px;
+  font-size: 13px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.display-moods button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.display-moods svg {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.mood-preview {
+  display: flex;
+  inline-size: 100%;
+  block-size: 74px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+/* A small page of each mood, drawn in its own colours. */
+.mood {
+  flex: 1;
+  display: grid;
+  grid-template-rows: 11px 3px 9px 3px 10px;
+  align-content: center;
+  gap: 5px;
+  padding: 6px 9px;
+  background: var(--paper);
+}
+
+.mood i {
+  display: block;
+  border-radius: 2px;
+}
+
+.mood .mood-frame {
+  border: 1px solid var(--frame-stroke);
+  background: linear-gradient(to right, var(--frame-fill) 20%, var(--frame-inner) 20% 80%, var(--frame-fill) 80%);
+}
+
+.mood .mood-line {
+  background: var(--quran-ink);
+  opacity: 0.8;
+}
+
+.mood .mood-line.is-lit {
+  height: 9px;
+  opacity: 1;
+  background: linear-gradient(transparent 3px, var(--quran-ink) 3px 6px, transparent 6px) var(--word-active);
+}
+
+.mood .mood-line.is-short {
+  width: 62%;
+}
+
+.mood .mood-button {
+  width: 46%;
+  justify-self: center;
+  border-radius: 5px;
+  background: var(--accent);
+}
+
+@media (hover: hover) {
+  .reciter-row button:hover:not([aria-pressed='true']),
+  .reciter-filters button:hover:not([aria-pressed='true']),
+  .display-panel button:hover:not([role='switch'], :disabled, [aria-pressed='true']) {
+    background: var(--hover);
+    color: var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reciter-row button,
+  .display-moods button {
+    transition: background-color 120ms ease, box-shadow 120ms ease;
+  }
+}

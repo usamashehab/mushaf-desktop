@@ -46,6 +46,11 @@ pub fn open_audio<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     ask(app, "openAudio", ())
 }
 
+/// Asks for the mic, the first time with the system's own dialog.
+pub fn ask_for_mic<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    ask(app, "askForMicrophone", ())
+}
+
 /// Gives the sound back, so music the recital had silenced goes on.
 pub fn close_audio<R: Runtime>(app: &AppHandle<R>) {
     tell(app, "closeAudio", ());

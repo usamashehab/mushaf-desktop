@@ -6,6 +6,7 @@ import { BookOpen, CornerDownLeft, FileText, Search, X } from 'lucide-react'
 import { useReader } from './context.tsx'
 
 const SHOWN = 60
+const SHORTCUT = typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'
 
 type Item =
   | { kind: 'goto'; to: GoTo }
@@ -42,7 +43,7 @@ function Snippet({ text: full, query }: { text: string; query: string }) {
 }
 
 /** One box for both: "50", "2:255", "البقرة" go somewhere; any other words search the ayahs. */
-export function SearchBox({ focusKey }: { focusKey: number }) {
+export function SearchBox({ focusKey, onClose }: { focusKey: number; onClose?: () => void }) {
   const { data, t, n, surahName, open } = useReader()
   const [query, setQuery] = useState('')
   const [isOpen, setIsOpen] = useState(false)
@@ -87,6 +88,11 @@ export function SearchBox({ focusKey }: { focusKey: number }) {
     void list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [selected])
 
+  const leave = () => {
+    setIsOpen(false)
+    input.current?.blur()
+    onClose?.()
+  }
   const choose = (item: Item | undefined) => {
     if (!item) {
       return
@@ -98,8 +104,7 @@ export function SearchBox({ focusKey }: { focusKey: number }) {
     } else {
       open(item.entry.page, item.entry)
     }
-    setIsOpen(false)
-    input.current?.blur()
+    leave()
   }
 
   const describe = (to: GoTo) =>
@@ -166,8 +171,7 @@ export function SearchBox({ focusKey }: { focusKey: number }) {
               event.preventDefault()
               choose(items[selected])
             } else if (event.key === 'Escape') {
-              setIsOpen(false)
-              input.current?.blur()
+              leave()
             }
           }}
         />
@@ -176,7 +180,7 @@ export function SearchBox({ focusKey }: { focusKey: number }) {
             <X size={15} />
           </button>
         ) : (
-          <kbd>Ctrl K</kbd>
+          <kbd>{SHORTCUT}</kbd>
         )}
       </label>
       {isOpen && text !== '' ? (

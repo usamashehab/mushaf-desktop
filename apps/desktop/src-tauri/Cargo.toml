@@ -51,7 +51,8 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-avf-audio = { version = "0.3", features = ["AVAudioSession", "AVAudioSessionTypes", "block2"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSString", "NSURL", "NSValue"] }
-objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIInterface", "UIResponder", "UIView", "UIWindow"] }
+dispatch2 = "0.3"
+objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIDevice", "UIInterface", "UIResponder", "UIScene", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 
 [dev-dependencies]
 tempfile = "3"

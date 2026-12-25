@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
   BOOKMARK_COLORS,
@@ -14,13 +14,18 @@ import {
   type AyahRef,
   type Bookmark,
 } from '@mushaf/core'
-import { BookmarkPlus, Check, Pencil, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookmarkPlus, Check, Pencil, Search, Trash2, X } from 'lucide-react'
 
-import { SettingsTab } from './Agents.tsx'
 import { useReader } from './context.tsx'
-import { TafsirPanel } from './Tafsir.tsx'
 
-export type PanelTab = 'surahs' | 'juz' | 'bookmarks' | 'tafsir' | 'settings'
+const INDEX = ['surahs', 'juz', 'bookmarks'] as const
+type IndexTab = (typeof INDEX)[number]
+/** What the panel beside the page, or over it on a phone, shows. */
+export type PanelTab = IndexTab | 'tafsir' | 'recite' | 'listen' | 'reciters' | 'display' | 'settings'
+/** On a phone, those that leave the page in sight, as what they change is there to see. */
+const SHEETS: readonly PanelTab[] = ['recite', 'listen', 'display']
+
+const isIndex = (tab: PanelTab): tab is IndexTab => (INDEX as readonly PanelTab[]).includes(tab)
 
 /** The eight-pointed star the Mushaf marks numbers with. */
 export function StarNumber({ value }: { value: string }) {
@@ -261,47 +266,76 @@ interface PanelProps {
   tab: PanelTab
   onTab: (tab: PanelTab) => void
   onClose: () => void
+  /** Back to the panel this one was opened from, where there is one. */
+  onBack?: (() => void) | undefined
   page: number
   active: AyahRef | undefined
   currentSurah: number
   currentJuz: number
-  pausedUntil: number | null
-  onPause: (until: number | null) => void
-  /** The ayah the tafsir tab explains, and a move to another. */
-  tafsirAyah: AyahRef | undefined
-  onTafsirAyah: (ayah: AyahRef) => void
+  /** Above the index: on a phone, the slider across the Mushaf. */
+  aboveIndex?: ReactNode
+  /** What the tabs other than the index show. */
+  children: ReactNode
 }
 
-/** The side panel: the surahs, the juz, the bookmarks, the tafsir and the settings. */
-export function SidePanel({ tab, onTab, onClose, page, active, currentSurah, currentJuz, pausedUntil, onPause, tafsirAyah, onTafsirAyah }: PanelProps) {
-  const { t, settings, n, platform } = useReader()
-  const tabs: [PanelTab, string][] = [
-    ['surahs', t.surahs],
-    ['juz', t.juzTab],
-    ['bookmarks', `${t.bookmarks}${settings.bookmarks.length > 0 ? ` (${n(settings.bookmarks.length)})` : ''}`],
-    ...(platform.library ? [['tafsir', t.tafsir] as [PanelTab, string]] : []),
-    ['settings', t.settings],
-  ]
+/** The panel: the index of surahs, juz and bookmarks, or one other thing under its title. */
+export function SidePanel({ tab, onTab, onClose, onBack, page, active, currentSurah, currentJuz, aboveIndex, children }: PanelProps) {
+  const { t, settings, n } = useReader()
+  const labels: Record<PanelTab, string> = {
+    surahs: t.surahs,
+    juz: t.juzTab,
+    bookmarks: `${t.bookmarks}${settings.bookmarks.length > 0 ? ` (${n(settings.bookmarks.length)})` : ''}`,
+    tafsir: t.tafsir,
+    recite: t.reciteTitle,
+    listen: t.listen,
+    reciters: t.chooseReciter,
+    display: t.display,
+    settings: t.settings,
+  }
+  // The keyboard goes on in the panel opened, and back to where it was as it closes.
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const before = document.activeElement
+    if (!panel.current?.contains(before)) {
+      panel.current?.focus({ preventScroll: true })
+    }
+
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) {
+        before.focus({ preventScroll: true })
+      }
+    }
+  }, [])
+  const Back = settings.language === 'ar' ? ArrowRight : ArrowLeft
 
   return (
-    <aside className="side-panel" aria-label={t.index}>
+    <aside ref={panel} tabIndex={-1} className={`side-panel${SHEETS.includes(tab) ? ' is-sheet' : ''}`} aria-label={isIndex(tab) ? t.index : labels[tab]} data-tab={tab}>
       <div className="panel-head">
-        <div className="panel-tabs" role="tablist">
-          {tabs.map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        {onBack ? (
+          <button type="button" className="icon-button" onClick={onBack} aria-label={t.back} title={t.back}>
+            <Back size={20} />
+          </button>
+        ) : null}
+        {isIndex(tab) ? (
+          <div className="panel-tabs" role="tablist">
+            {INDEX.map(id => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
+                {labels[id]}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <h2 className="panel-title">{labels[tab]}</h2>
+        )}
         <button type="button" className="icon-button" onClick={onClose} aria-label={t.close} title={t.close}>
-          <X size={18} />
+          <X size={20} />
         </button>
       </div>
+      {isIndex(tab) ? aboveIndex : null}
       {tab === 'surahs' ? <SurahIndex currentSurah={currentSurah} /> : null}
       {tab === 'juz' ? <JuzIndex currentJuz={currentJuz} /> : null}
       {tab === 'bookmarks' ? <BookmarkList page={page} active={active} /> : null}
-      {tab === 'tafsir' ? <TafsirPanel ayah={tafsirAyah ?? active} onAyah={onTafsirAyah} /> : null}
-      {tab === 'settings' ? <SettingsTab pausedUntil={pausedUntil} onPause={onPause} /> : null}
+      {isIndex(tab) ? null : children}
     </aside>
   )
 }

@@ -51,11 +51,11 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
       .setOnAudioFocusChangeListener {}
       .build()
 
-  /** Asks for the mic, the first time with the system's own dialog, and for the sound. */
+  /** Asks for the mic, the first time with the system's own dialog. */
   @Command
-  fun openAudio(invoke: Invoke) {
+  fun askForMicrophone(invoke: Invoke) {
     if (getPermissionState(MICROPHONE) == PermissionState.GRANTED) {
-      takeFocus(invoke)
+      invoke.resolve()
     } else {
       requestPermissionForAlias(MICROPHONE, invoke, "microphoneAnswered")
     }
@@ -64,13 +64,15 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
   @PermissionCallback
   fun microphoneAnswered(invoke: Invoke) {
     if (getPermissionState(MICROPHONE) == PermissionState.GRANTED) {
-      takeFocus(invoke)
+      invoke.resolve()
     } else {
       invoke.reject("the microphone is not allowed: turn it on in Settings › Apps › مصحف › Permissions")
     }
   }
 
-  private fun takeFocus(invoke: Invoke) {
+  /** Asks for the sound. */
+  @Command
+  fun openAudio(invoke: Invoke) {
     // Refused during a phone call; the mic is then the call's too, and opening it tells.
     activity.getSystemService<AudioManager>()?.requestAudioFocus(focus)
     invoke.resolve()
@@ -110,7 +112,7 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun styleBars(configuration: Configuration) {
     val systemIsDark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    val isDark = theme == "night" || (theme == "auto" && systemIsDark)
+    val isDark = theme == "night" || theme == "forest" || theme == "black" || (theme == "auto" && systemIsDark)
     val style =
       if (isDark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
     (activity as ComponentActivity).enableEdgeToEdge(style, style)

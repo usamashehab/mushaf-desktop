@@ -13,6 +13,8 @@ export interface Picked {
   /** Where it was clicked, in window px. */
   x: number
   y: number
+  /** By the keyboard, which then goes on in the menu. */
+  isByKey?: boolean
 }
 
 /** The ayah's text as the Mushaf writes it, with its reference, for the clipboard. */
@@ -31,7 +33,7 @@ interface AyahMenuProps {
   onRecite?: (() => void) | undefined
 }
 
-/** What can be done with a clicked ayah: bookmark it, copy it, read its tafsir, hear it. */
+/** What can be done with a clicked ayah: hear it, recite from it, read its tafsir, bookmark it, copy it. */
 export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen, onRecite }: AyahMenuProps) {
   const { data, settings, update, t, n, surahName, toast } = useReader()
   const menu = useRef<HTMLDivElement>(null)
@@ -40,14 +42,21 @@ export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen, onReci
 
   // Keep the menu inside the window.
   useLayoutEffect(() => {
-    const box = menu.current?.getBoundingClientRect()
-    if (!box) {
+    // Its size as laid out: it is still growing into place, and would measure smaller.
+    const width = menu.current?.offsetWidth
+    const height = menu.current?.offsetHeight
+    if (width === undefined || height === undefined) {
       return
     }
-    const left = Math.min(Math.max(8, picked.x - box.width / 2), window.innerWidth - box.width - 8)
+    const left = Math.min(Math.max(8, picked.x - width / 2), window.innerWidth - width - 8)
     const below = picked.y + 14
-    const top = below + box.height > window.innerHeight - 8 ? picked.y - box.height - 14 : below
-    setPlace({ left, top })
+    const above = picked.y - height - 14
+    // Where it fits neither under the ayah nor over it, as on a phone's side, beside it.
+    const top = below + height <= window.innerHeight - 8 ? below : above >= 8 ? above : Math.max(8, (window.innerHeight - height) / 2)
+    setPlace({ left: Math.max(8, left), top })
+    if (picked.isByKey) {
+      menu.current?.querySelector('button')?.focus()
+    }
   }, [picked])
 
   useEffect(() => {
@@ -77,8 +86,43 @@ export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen, onReci
   }
 
   return (
-    <div className="ayah-menu" ref={menu} style={{ left: place.left, top: place.top }} role="menu">
+    <div
+      className="ayah-menu"
+      ref={menu}
+      style={{ left: place.left, top: place.top }}
+      role="menu"
+      onKeyDown={event => {
+        const items = [...(menu.current?.querySelectorAll('button') ?? [])]
+        const by = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+        if (by !== 0) {
+          event.preventDefault()
+          event.stopPropagation()
+          items[(items.indexOf(document.activeElement as HTMLButtonElement) + by + items.length) % items.length]?.focus()
+        }
+      }}
+    >
       <div className="ayah-menu-title">{t.ayahOf(surahName(picked.ayah.surah), n(picked.ayah.ayah))}</div>
+      {onListen ? (
+        <button type="button" role="menuitem" onClick={onListen}>
+          <Headphones size={16} />
+          {t.listenFromHere}
+          <kbd>P</kbd>
+        </button>
+      ) : null}
+      {onRecite ? (
+        <button type="button" role="menuitem" onClick={onRecite}>
+          <Mic size={16} />
+          {t.reciteFromHere}
+          <kbd>R</kbd>
+        </button>
+      ) : null}
+      {onTafsir ? (
+        <button type="button" role="menuitem" onClick={onTafsir}>
+          <BookOpenText size={16} />
+          {t.tafsir}
+          <kbd>T</kbd>
+        </button>
+      ) : null}
       <button
         type="button"
         role="menuitem"
@@ -100,27 +144,6 @@ export function AyahMenu({ picked, onClose, onCopied, onTafsir, onListen, onReci
         <Copy size={16} />
         {t.copyAyah}
       </button>
-      {onTafsir ? (
-        <button type="button" role="menuitem" onClick={onTafsir}>
-          <BookOpenText size={16} />
-          {t.tafsir}
-          <kbd>T</kbd>
-        </button>
-      ) : null}
-      {onListen ? (
-        <button type="button" role="menuitem" onClick={onListen}>
-          <Headphones size={16} />
-          {t.listen}
-          <kbd>P</kbd>
-        </button>
-      ) : null}
-      {onRecite ? (
-        <button type="button" role="menuitem" onClick={onRecite}>
-          <Mic size={16} />
-          {t.reciteFromHere}
-          <kbd>R</kbd>
-        </button>
-      ) : null}
     </div>
   )
 }

@@ -1,12 +1,13 @@
-import type { AyahRef, ReciterId, TafsirId } from '@mushaf/core'
+import type { AyahRef, TafsirId } from '@mushaf/core'
 import type { Library, Recitation, TafsirPassage } from '@mushaf/reader'
 
-// Quran.com's API: tafsir and translation from api.quran.com, each word's timing in a
-// recitation from its CDN's API, the audio from quranicaudio.com. All allow any origin.
+// Tafsir and translation from Quran.com's API; the recitations, with when each ayah and
+// word is heard, from MP3Quran's. Both are free, need no key and allow any origin.
 const API = 'https://api.quran.com/api/v4'
-const QDC = 'https://api.qurancdn.com/api/qdc'
+const RECITATIONS = 'https://api.mp3quran.net/v4/recitations'
+const AUDIO = 'https://cdn.mp3quran.net/audio'
 /** Where the library reaches: its APIs, and where the recitations play from. */
-export const QURAN_COM_ORIGINS = { connect: ['https://api.quran.com', 'https://api.qurancdn.com'], media: ['https://download.quranicaudio.com'] }
+export const LIBRARY_ORIGINS = { connect: ['https://api.quran.com', 'https://api.mp3quran.net'], media: ['https://cdn.mp3quran.net'] }
 
 /** Quran.com's resource ids. */
 const TAFSIR_RESOURCES: Record<TafsirId, number> = {
@@ -16,15 +17,6 @@ const TAFSIR_RESOURCES: Record<TafsirId, number> = {
   'ibn-kathir-en': 169,
 }
 const SAHEEH_INTERNATIONAL = 20
-const RECITER_RESOURCES: Record<ReciterId, number> = {
-  alafasy: 7,
-  husary: 6,
-  minshawi: 9,
-  abdulbaset: 2,
-  sudais: 3,
-  shuraim: 10,
-}
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -71,30 +63,59 @@ export function parseTafsir(body: unknown, asked: AyahRef): TafsirPassage {
   return { ayahs: ayahs.length > 0 ? ayahs : [asked], html: tafsir['text'] }
 }
 
-export function parseRecitation(body: unknown): Recitation {
-  const file = isRecord(body) && Array.isArray(body['audio_files']) ? (body['audio_files'][0] as unknown) : undefined
-  if (!isRecord(file) || typeof file['audio_url'] !== 'string' || !Array.isArray(file['verse_timings'])) {
-    throw new Error('No recitation in the reply')
+/**
+ * Where MP3Quran's text parts words otherwise than the Mushaf prints them. In these ayahs
+ * its words from the first number on are printed one place back, two of them sharing the
+ * place before: "بعد ما", "إل ياسين" are printed as one.
+ */
+const JOINED_IN_PRINT: Record<string, number> = { '2:181': 4, '8:6': 5, '13:37': 9, '37:130': 4 }
+/** And here its one word "لوما" is printed as two, so those after it are one place on. */
+const PARTED_IN_PRINT = '15:7'
+
+/** The place a word is printed in its ayah, from its place in MP3Quran's text. */
+function printedPosition(place: string, position: number): number {
+  const joined = JOINED_IN_PRINT[place]
+  if (joined !== undefined && position >= joined) {
+    return position - 1
   }
-  const ayahs = file['verse_timings'].filter(isRecord).flatMap(timing => {
-    const ayah = typeof timing['verse_key'] === 'string' ? ayahOf(timing['verse_key']) : undefined
-    const from = timing['timestamp_from']
-    const to = timing['timestamp_to']
-    if (!ayah || typeof from !== 'number' || typeof to !== 'number') {
-      return []
-    }
-    const words = (Array.isArray(timing['segments']) ? timing['segments'] : [])
-      .filter((segment): segment is number[] => Array.isArray(segment) && segment.length >= 3 && segment.every(n => typeof n === 'number'))
-      .map(([position = 0, start = 0, end = 0]) => ({ position, from: start, to: end }))
 
-    return [{ ayah: ayah.ayah, from, to, words }]
-  })
-
-  return { audio: file['audio_url'], ayahs }
+  return place === PARTED_IN_PRINT && position > 1 ? position + 1 : position
 }
 
-/** The library, from quran.com. */
-export function quranComLibrary(fetcher: typeof fetch = (...args) => fetch(...args)): Library {
+const rows = (body: unknown, key: string): number[][] => {
+  const data = isRecord(body) && isRecord(body['data']) ? body['data'][key] : undefined
+
+  return (Array.isArray(data) ? data : []).filter(
+    (row): row is number[] => Array.isArray(row) && row.length >= 3 && row.every(value => typeof value === 'number'),
+  )
+}
+
+/**
+ * A surah as a reciter recites it, from its ayahs' times ([ayah, from, to]) and its
+ * words' ([ayah, word, from, to, …]), in the order heard: an ayah said twice is there
+ * twice. What is said before the first ayah (numbered 0 and -1) is left out.
+ */
+export function parseRecitation(audio: string, surah: number, ayahTimings: unknown, wordTimings: unknown): Recitation {
+  const words = rows(wordTimings, 'words')
+    .filter(row => row.length >= 4)
+    .map(([ayah = 0, word = 0, from = 0, to = 0]) => ({ ayah, position: printedPosition(`${surah}:${ayah}`, word), from, to }))
+  const ayahs = rows(ayahTimings, 'ayahs')
+    .filter(([ayah = 0, from = 0, to = 0]) => ayah >= 1 && to > from)
+    .map(([ayah = 0, from = 0, to = 0]) => ({
+      ayah,
+      from,
+      to,
+      words: words.filter(word => word.ayah === ayah && word.from >= from && word.from < to).map(({ position, from, to }) => ({ position, from, to })),
+    }))
+  if (ayahs.length === 0) {
+    throw new Error('No ayah is timed in the reply')
+  }
+
+  return { audio, ayahs }
+}
+
+/** The library: tafsir and translation from Quran.com, recitations from MP3Quran. */
+export function onlineLibrary(fetcher: typeof fetch = (...args) => fetch(...args)): Library {
   const json = cachedJson(fetcher)
 
   return {
@@ -108,7 +129,15 @@ export function quranComLibrary(fetcher: typeof fetch = (...args) => fetch(...ar
 
       return first['text']
     },
-    recitation: async (reciter, surah) =>
-      parseRecitation(await json(`${QDC}/audio/reciters/${RECITER_RESOURCES[reciter]}/audio_files?chapter=${surah}&segments=true`)),
+    recitation: async (reciter, surah) => {
+      const timings = `${RECITATIONS}/${reciter}/surahs/${surah}`
+      const [ayahs, words] = await Promise.all([
+        json(`${timings}/ayah-timings`),
+        // Without its words' times, a recitation still plays, with its ayahs lit.
+        json(`${timings}/word-timings`).catch(() => undefined),
+      ])
+
+      return parseRecitation(`${AUDIO}/${reciter}/${String(surah).padStart(3, '0')}.mp3`, surah, ayahs, words)
+    },
   }
 }

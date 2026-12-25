@@ -1,5 +1,5 @@
-// A page's proportions, in em of the page font. One number, the font size, then
-// sizes the whole page, so it scales to any window without reflowing a line.
+// A page's proportions, in em of the page font. One number, the font size, then sizes
+// the whole page, so it fits any window, line for line as printed.
 
 /** Distance between lines. */
 export const LINE_PITCH = 1.8
@@ -13,8 +13,8 @@ const FOOT = 2
 /** Between facing pages: none, they meet at the spine. */
 export const SPREAD_GAP = 0
 /** The cover round the pages, each side. */
-export const COVER_X = 0.75
-export const COVER_Y = 0.6
+export const COVER_X = 0.5
+export const COVER_Y = 0.24
 /** The stacks of page edges either side, in px at most. */
 const STACK_PX = 12
 
@@ -38,26 +38,37 @@ const PHONE_BOX = { padX: 0.4, padY: 0, head: 1.6, foot: 1.6 }
 /** The furthest apart the lines go to fill a tall screen. */
 const PHONE_PITCH_MAX = 2.6
 
-/** The font size, in px, that fills a phone's width, and the page's box with its lines spread down the height. */
-export function fitPhone(options: { width: number; height: number; lineEm: number; zoom: number }): { fontSize: number; box: PageBox } {
-  const { width, height, lineEm, zoom } = options
+/** Wider than this, a page made as wide as the view would be too large to read at a desk. */
+const WIDEST_PX = 1000
+
+type FitTo = 'page' | 'width'
+
+/**
+ * The font size, in px, of a page on a phone, and its box. The whole page in sight, its
+ * lines spread down the height; or as wide as the screen, scrolled down, for a phone on
+ * its side.
+ */
+export function fitPhone(options: { width: number; height: number; lineEm: number; fit?: FitTo }): { fontSize: number; box: PageBox } {
+  const { width, height, lineEm, fit = 'page' } = options
   const { padX, head, foot } = PHONE_BOX
-  const size = Math.min(width / (textWidthEm(lineEm) + 2 * padX), height / (LINES * LINE_PITCH + head + foot))
+  const across = width / (textWidthEm(lineEm) + 2 * padX)
+  const size = fit === 'width' ? across : Math.min(across, height / (LINES * LINE_PITCH + head + foot))
   const pitch = Math.min(PHONE_PITCH_MAX, Math.max(LINE_PITCH, (height / size - head - foot) / LINES))
 
-  return { fontSize: Math.max(6, Math.floor(size * zoom * 100) / 100), box: { ...PHONE_BOX, pitch: Math.floor(pitch * 1000) / 1000 } }
+  return { fontSize: Math.max(6, Math.floor(size * 100) / 100), box: { ...PHONE_BOX, pitch: Math.floor(pitch * 1000) / 1000 } }
 }
 
 /**
- * The font size, in px, that fits `pages` facing pages into width × height,
- * times `zoom` (above 1 the page outgrows the window and scrolls).
+ * The font size, in px, that fits `pages` facing pages into width × height, or into the
+ * width alone. Text made larger than this runs on inside the same page.
  */
-export function fitFontSize(options: { width: number; height: number; lineEm: number; pages: 1 | 2; zoom: number }): number {
-  const { width, height, lineEm, pages, zoom } = options
+export function fitFontSize(options: { width: number; height: number; lineEm: number; pages: 1 | 2; fit?: FitTo }): number {
+  const { width, height, lineEm, pages, fit = 'page' } = options
   const across = pages * pageWidthEm(lineEm) + (pages - 1) * SPREAD_GAP + 2 * COVER_X
-  const size = Math.min((width - 2 * STACK_PX) / across, (height - STACK_PX) / (pageHeightEm() + 2 * COVER_Y))
+  const byWidth = (Math.min(width, fit === 'width' ? pages * WIDEST_PX : width) - 2 * STACK_PX) / across
+  const size = fit === 'width' ? byWidth : Math.min(byWidth, (height - STACK_PX) / (pageHeightEm() + 2 * COVER_Y))
 
-  return Math.max(6, Math.floor(size * zoom * 100) / 100)
+  return Math.max(6, Math.floor(size * 100) / 100)
 }
 
 /** Facing pages when the window is wide enough to show two at a useful size. */

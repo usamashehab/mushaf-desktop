@@ -1,4 +1,4 @@
-import { useEffect, useState, type ClipboardEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 
 import { juzLabel, pageInfo, quarterLabel, toArabicDigits, type AyahRef, type Bookmark, type LayoutLine, type LayoutWord } from '@mushaf/core'
 
@@ -41,6 +41,35 @@ export function usePageFont(data: ReaderData, platform: Platform, page: number):
   return ready
 }
 
+/** The most the basmala grows, on its own line, before it would be wider than it. */
+const BASMALA_MOST = 1.75
+
+/** Larger than this, a line holds too few words to stretch to both edges: it is centred. */
+const JUSTIFIED_MOST = 1.6
+
+/** What larger text is made of: a surah's frame, a basmala, or the words between, run together. */
+type FlowBlock = Exclude<LayoutLine, { t: 'ayah' }> | { words: LayoutWord[]; isCentred: boolean; endsCentred: boolean }
+
+function flowOf(lines: LayoutLine[]): FlowBlock[] {
+  const blocks: FlowBlock[] = []
+  for (const line of lines) {
+    if (line.t !== 'ayah') {
+      blocks.push(line)
+      continue
+    }
+    const last = blocks.at(-1)
+    if (last && 'words' in last) {
+      last.words.push(...line.w)
+      last.isCentred &&= Boolean(line.c)
+      last.endsCentred = Boolean(line.c)
+    } else {
+      blocks.push({ words: [...line.w], isCentred: Boolean(line.c), endsCentred: Boolean(line.c) })
+    }
+  }
+
+  return blocks
+}
+
 interface PageProps {
   data: ReaderData
   platform: Platform
@@ -49,6 +78,12 @@ interface PageProps {
   fontSize: number
   /** The page's margins and line spacing; the printed page's by default. */
   box?: PageBox
+  /** How large the text is, times the print's: larger, it runs on to more lines, in the same frame. */
+  scale?: number
+  /** The larger text makes its page longer, and does not scroll inside it. */
+  isTall?: boolean
+  /** Whether a text that scrolls is opened at its last line: come back to, from the page after. */
+  opensAtEnd?: boolean
   /** The ayah picked by a click, kept highlighted. */
   active: AyahRef | undefined
   /** A click on an ayah, with where it was clicked. */
@@ -65,7 +100,7 @@ interface PageProps {
 }
 
 /** One Mushaf page, drawn with its own font so every line matches the print. */
-export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, active, onPickAyah, loadingText, bookmarks = [], heard, markOf, markTitle }: PageProps) {
+export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, scale = 1, isTall = false, opensAtEnd = false, active, onPickAyah, loadingText, bookmarks = [], heard, markOf, markTitle }: PageProps) {
   const ready = usePageFont(data, platform, page)
   const [hover, setHover] = useState<string>()
   const lines = data.layout.pages[page - 1]?.lines ?? []
@@ -108,6 +143,8 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, act
       key === heardKey ? 'is-recited' : '',
       key === heardKey && position === heard?.word ? 'is-heard' : '',
       recited ? `is-recite-${recited.mark}` : '',
+      recited?.isHelped && recited.mark !== 'hint' ? 'is-recite-helped' : '',
+      recited?.isNext && recited.mark === 'hidden' ? 'is-recite-next' : '',
     ]
 
     return (
@@ -115,8 +152,11 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, act
         key={index}
         className={classes.filter(Boolean).join(' ')}
         data-ayah={key}
+        data-word={kind === 0 ? position : undefined}
         data-text={text}
         data-color={marked}
+        // The glyph's code says nothing aloud, and a hidden word is not to be given away.
+        aria-hidden={recited?.mark === 'hidden' || undefined}
         aria-label={recited?.mark === 'hidden' ? undefined : text}
         title={recited ? markTitle?.(recited) : undefined}
         onMouseEnter={() => setHover(key)}
@@ -128,10 +168,14 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, act
     )
   }
 
+  const isFlowing = scale > 1
+  const isScrolling = isFlowing && !isTall
+  // The surah's frame keeps its size; the basmala grows while it still fits its line.
+  const sized = (times: number) => (isFlowing ? { fontSize: `${times / scale}em` } : undefined)
   const line = (l: LayoutLine, index: number) => {
     if (l.t === 'surah') {
       return (
-        <div key={index} className="mushaf-line mushaf-surah-header" role="heading" aria-level={2}>
+        <div key={index} className="mushaf-line mushaf-surah-header" role="heading" aria-level={2} style={sized(1)}>
           <SurahFrame />
           <span className="mushaf-surah-name" aria-label={`سورة ${data.meta.surahs[l.s - 1]?.nameArabic ?? ''}`}>
             {surahNameGlyphs(l.s)}
@@ -141,7 +185,7 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, act
     }
     if (l.t === 'basmala') {
       return (
-        <div key={index} className="mushaf-line mushaf-basmala" aria-label="بسم الله الرحمن الرحيم">
+        <div key={index} className="mushaf-line mushaf-basmala" aria-label="بسم الله الرحمن الرحيم" style={sized(Math.min(scale, BASMALA_MOST))}>
           <Basmala data={data} platform={platform} />
         </div>
       )
@@ -153,6 +197,23 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, act
       </div>
     )
   }
+  const block = (b: FlowBlock, index: number) =>
+    'words' in b ? (
+      <p key={index} className={`mushaf-passage${b.isCentred || scale > JUSTIFIED_MOST ? ' is-centred' : ''}${b.endsCentred ? ' ends-centred' : ''}`}>
+        {b.words.map((w, i) => (
+          <Fragment key={i}>{word(w, i)} </Fragment>
+        ))}
+      </p>
+    ) : (
+      line(b, index)
+    )
+
+  const text = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (ready && opensAtEnd && text.current) {
+      text.current.scrollTop = text.current.scrollHeight
+    }
+  }, [ready])
 
   return (
     <article
@@ -169,16 +230,17 @@ export function MushafPage({ data, platform, page, fontSize, box = PAGE_BOX, act
         <span className="mushaf-chrome">{info ? juzLabel(info.juz) : ''}</span>
       </header>
       <div
-        className={`mushaf-lines${ready ? '' : ' is-loading'}`}
+        ref={text}
+        className={`mushaf-lines${ready ? '' : ' is-loading'}${isFlowing && ready ? ' is-flowing' : ''}${isScrolling && ready ? ' is-scrolling' : ''}`}
         style={{
           fontFamily: `"${family}"`,
           width: `${textWidthEm(data.layout.lineEm)}em`,
-          height: `${LINES * box.pitch}em`,
+          [isFlowing && isTall ? 'minHeight' : 'height']: `${LINES * box.pitch}em`,
           ['--pitch' as string]: `${box.pitch}em`,
         }}
         aria-busy={!ready}
       >
-        {ready ? lines.map(line) : <span className="mushaf-loading">{loadingText}</span>}
+        {ready ? isFlowing ? <div style={{ fontSize: `${scale}em` }}>{flowOf(lines).map(block)}</div> : lines.map(line) : <span className="mushaf-loading">{loadingText}</span>}
       </div>
       <footer className="mushaf-page-foot" style={{ height: `${box.foot}em` }}>
         <span className="mushaf-page-badge">

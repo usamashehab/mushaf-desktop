@@ -32,6 +32,7 @@ const MODEL: Part = Part {
 /// The model's encoder again, for Core ML: on a phone whose GPU can't run the model, Core
 /// ML's own arithmetic is several times as fast as whisper.cpp's. A folder, found beside
 /// the model by its name; made by tools/recite-model/encoder.py for `PHONE_FRAMES`.
+/// Without it the phone hears all the same, only later: it is asked for, not needed.
 const ENCODER: [Part; 5] = [
     Part {
         name: "ggml-small-quran-encoder.mlmodelc/analytics/coremldata.bin",
@@ -65,7 +66,7 @@ const ENCODER: [Part; 5] = [
     },
 ];
 
-/// The files this device hears with.
+/// The files this device hears best with.
 fn parts() -> impl Iterator<Item = &'static Part> {
     let encoder: &[Part] = if cfg!(target_os = "ios") && !super::has_gpu() { &ENCODER } else { &[] };
     std::iter::once(&MODEL).chain(encoder)
@@ -106,7 +107,7 @@ pub fn is_ready<R: Runtime>(app: &AppHandle<R>) -> bool {
     if let Some(file) = std::env::var_os("MUSHAF_RECITE_MODEL") {
         return Path::new(&file).is_file();
     }
-    folder(app).is_ok_and(|folder| missing(&folder, parts()).is_empty())
+    folder(app).is_ok_and(|folder| missing(&folder, std::iter::once(&MODEL)).is_empty())
 }
 
 /// Whether the model is all there, and if not how much there is to download.
@@ -141,11 +142,20 @@ pub async fn download_recite_model<R: Runtime>(app: AppHandle<R>) -> Result<(), 
     let _ = app.emit("recite-model-progress", Progress { bytes, total });
     for part in missing {
         let before = bytes;
-        download(&client, &folder, part, |of_part| {
+        let downloaded = download(&client, &folder, part, |of_part| {
             bytes = before + of_part;
             let _ = app.emit("recite-model-progress", Progress { bytes, total });
         })
-        .await?;
+        .await;
+        match downloaded {
+            Err(error) if part.name == MODEL.name => return Err(error),
+            // In parts it is no use: whisper.cpp does without it.
+            Err(error) => {
+                eprintln!("the phone's encoder was not downloaded: {error}");
+                break;
+            }
+            Ok(()) => {}
+        }
     }
     Ok(())
 }

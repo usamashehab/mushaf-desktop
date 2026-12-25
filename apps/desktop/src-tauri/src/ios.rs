@@ -8,6 +8,7 @@ use std::sync::{mpsc, Once, OnceLock};
 use std::time::Duration;
 
 use block2::RcBlock;
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{msg_send, sel, MainThreadMarker};
@@ -15,8 +16,8 @@ use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord, AVAudioSessionSetActiveOptions,
 };
 use objc2_foundation::{NSNumber, NSString, NSURLIsExcludedFromBackupKey, NSURL};
-use objc2_ui_kit::{UIApplication, UIUserInterfaceStyle};
-use tauri::{AppHandle, Manager, Runtime};
+use objc2_ui_kit::{UIApplication, UIDevice, UIUserInterfaceIdiom, UIUserInterfaceStyle};
+use tauri::{AppHandle, Manager, Runtime, WindowEvent};
 
 #[link(name = "Metal", kind = "framework")]
 extern "C" {
@@ -98,13 +99,19 @@ fn may_record() -> bool {
     answer_rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false)
 }
 
+/// Asks for the mic, the first time with the system's own dialog.
+pub fn ask_for_mic<R: Runtime>(_app: &AppHandle<R>) -> Result<(), String> {
+    if may_record() {
+        Ok(())
+    } else {
+        Err("the microphone is not allowed: turn it on in Settings › Privacy & Security › Microphone".into())
+    }
+}
+
 /// Readies the audio session for a recital: the mic in, the mistakes' chime out by the
 /// loudspeaker or the headphones. Bluetooth headphones play but don't listen: their mic
 /// is of telephone quality, and the model hears the phone's own better.
 pub fn open_audio<R: Runtime>(_app: &AppHandle<R>) -> Result<(), String> {
-    if !may_record() {
-        return Err("the microphone is not allowed: turn it on in Settings › Privacy & Security › Microphone".into());
-    }
     // SAFETY: plain calls on the shared session, with constants of the system's.
     unsafe {
         let session = AVAudioSession::sharedInstance();
@@ -141,7 +148,7 @@ pub fn keep_awake<R: Runtime>(app: &AppHandle<R>, on: bool) {
 pub fn follow_theme<R: Runtime>(app: &AppHandle<R>, settings: &serde_json::Value) {
     let style = match settings.get("theme").and_then(|theme| theme.as_str()) {
         Some("auto") => UIUserInterfaceStyle::Unspecified,
-        Some("night") => UIUserInterfaceStyle::Dark,
+        Some("night" | "forest" | "black") => UIUserInterfaceStyle::Dark,
         _ => UIUserInterfaceStyle::Light,
     };
     let _ = app.run_on_main_thread(move || {
@@ -152,6 +159,51 @@ pub fn follow_theme<R: Runtime>(app: &AppHandle<R>, settings: &serde_json::Value
             }
         }
     });
+}
+
+/// Has the window follow the phone as it turns, and the clock and battery go while it is
+/// on its side, where the page is short and they would lie over its first line.
+///
+/// The window library makes the window while its scene is still connecting, and the window
+/// then never learns which way up it is: on its side it keeps an upright phone's margins,
+/// and the notch covers the page. Given its controller again once it is up, it asks.
+pub fn follow_turns<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    // In the main queue's next turn, when the window is up, or through with turning.
+    DispatchQueue::main().exec_async(settle_windows);
+    window.on_window_event(|event| {
+        if matches!(event, WindowEvent::Resized(_)) {
+            DispatchQueue::main().exec_async(settle_windows);
+        }
+    });
+}
+
+fn settle_windows() {
+    static GIVEN_AGAIN: Once = Once::new();
+    let Some(main) = MainThreadMarker::new() else { return };
+    let is_phone = UIDevice::currentDevice(main).userInterfaceIdiom() == UIUserInterfaceIdiom::Phone;
+    #[allow(deprecated)] // The app has one scene, and all its windows are wanted.
+    for window in UIApplication::sharedApplication(main).windows() {
+        let Some(controller) = window.rootViewController() else { continue };
+        if window.isHidden() || window.windowScene().is_none() {
+            continue;
+        }
+        GIVEN_AGAIN.call_once(|| {
+            window.setRootViewController(None);
+            window.setRootViewController(Some(&controller));
+        });
+        // An iPad has the room for the clock.
+        let size = window.bounds().size;
+        let is_hidden = is_phone && size.width > size.height;
+        // SAFETY: on the main thread; asked only of a controller that has it, the window
+        // library's own, and it takes a BOOL.
+        unsafe {
+            let can_hide: bool = msg_send![&*controller, respondsToSelector: sel!(setPrefersStatusBarHidden:)];
+            if can_hide {
+                let _: () = msg_send![&*controller, setPrefersStatusBarHidden: is_hidden];
+            }
+        }
+    }
 }
 
 /// Takes away the haze iOS 26 and later lay under the clock: the bar is drawn up to the

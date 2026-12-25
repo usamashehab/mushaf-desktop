@@ -124,8 +124,9 @@ transcript or log file is. Prompts and replies never leave the hook. Those three
 have no hook for a task you stop with Esc, so the app reads the file's last lines (at
 most 64 KB) to notice one. Nothing leaves your computer: the app and the hooks talk over
 a local socket only you can open. The one exception is what you ask for yourself:
-opening an ayah's tafsir, or listening to a recitation, fetches that ayah's tafsir, or that
-surah's audio, from [Quran.com](https://quran.com); nothing else goes with the request.
+opening an ayah's tafsir fetches it from [Quran.com](https://quran.com), and listening to a
+recitation fetches that surah's audio from [MP3Quran](https://mp3quran.net); nothing else
+goes with the request.
 Reciting from memory is heard on your computer only: the mic's sound goes to the model
 in the app and nowhere else, and none of it is kept. So that a restart doesn't lose track of the agents at
 work, the app keeps them in `~/.mushaf/sessions.json`, and while it isn't running the hooks
@@ -138,13 +139,9 @@ Open Settings with the sliders button at the end of the top bar, or by clicking 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Language | العربية | The interface language: Arabic or English |
-| Theme | Day | Day, Paper, Night, or **Auto**, which follows your computer's light or dark mode |
-| Focus mode | off | Once the mouse rests for 3 seconds, the bars fade and only the Mushaf is left. **F** turns it on or off |
-| A soft sound as a page turns | off | |
-| Paper warmth, Dim | none | Make the pages warmer, or dimmer, for long reading; only the pages change |
 | Daily reading | Off | A daily goal of 1, 2, 4, 10 or 20 pages (20 is a juz). A ring in the top bar fills as you read, and shows how many days in a row you met it. A page counts once it has been in view for 20 seconds |
 | Khatma | — | How many of the 604 pages you have read in this khatma, and the khatmas finished. A note marks each juz and the whole Quran as you finish it. **Start a new khatma** clears it, with undo |
-| Reciter | Mishary Alafasy | Who recites when you listen: Alafasy, Al-Husary, Al-Minshawi, AbdulBaset, As-Sudais or Ash-Shuraim |
+| A soft sound as a page turns | off | |
 | *Agent* switch | off | Connects or disconnects that agent's hooks (see above) |
 | Open the Mushaf after | 2 minutes | Per agent: how long one task runs before the Mushaf opens. Never, 1, 2, 3, 5, 10, 15 or 30 minutes |
 | When it is time for the Mushaf | Open in front | **Open behind** shows it behind the window you use; **Notify only** leaves it in the tray and sends a notification |
@@ -153,6 +150,16 @@ Open Settings with the sliders button at the end of the top bar, or by clicking 
 | A system notification too | off | A desktop notification along with the banner, when the Mushaf isn't the window in front. Alerts a few seconds apart share one notification and one chime |
 | Alert me even when the Mushaf is closed | off | A desktop notification when an agent finishes while the Mushaf is in the tray |
 | Pause until tomorrow | — | No opening and no alerts until midnight. Also in the tray menu. **Resume** undoes it |
+
+How the page looks is under **Display** (**Aa** in the top bar, or in a phone's bottom bar):
+
+| Display | Default | What it does |
+| --- | --- | --- |
+| Text size | 100%, the printed page | Up to 300%. Only the words grow: they run on to more lines inside the same page frame, and you scroll them |
+| Text weight | Regular | Light, Regular, Medium or Bold |
+| Mood | Ivory | Ivory, Paper, Sage, Mist and Rose for the day; Night, Forest and Black for the dark; or **Auto**, which follows your device's light or dark mode. Each is a palette of its own, frame, buttons and all |
+| Pages (computer) | Automatic | One page, or two facing where there is room; the whole page in sight, or as wide as the window |
+| Focus mode (computer) | off | Once the mouse rests for 3 seconds, the bars fade and only the Mushaf is left. **F** turns it on or off |
 
 Settings are saved in `~/.config/app.mushaf.desktop/settings.json` on Linux.
 
@@ -163,8 +170,12 @@ over, as a Mushaf turns; jumping further shows the new place at once, and with r
 motion set on your computer the pages change without turning. Drag a page sideways, or
 swipe two fingers sideways on a touchpad, to turn it: rightward for the next page,
 leftward for the one before; drag up or down to select text. Click an ayah for its menu
-(bookmark, copy, tafsir, listen); click it again, or anywhere off the book, to let it go.
+(listen, recite, tafsir, bookmark, copy); click it again, or anywhere off the book, to let it go.
 The Mushaf opens where you stopped, with that ayah shown.
+
+On a phone the page has the screen to itself: tap it for the bars, hold an ayah for its
+menu, and pinch to make the text larger. Turned on its side, the phone shows the page as
+wide as the screen, and you scroll down it.
 
 **Tafsir** opens beside the page, with arrows to the ayah before and after. In Arabic it
 is al-Tafsir al-Muyassar (King Fahd Complex); you can switch to Tafsir al-Sa'di or Tafsir
@@ -172,19 +183,34 @@ Ibn Kathir. In English it is Tafsir Ibn Kathir, abridged (Darussalam), each ayah
 first in the Saheeh International translation. These are tafsirs the scholars of Ahl
 al-Sunnah rely on. Ibn Kathir sometimes explains several ayahs together; the panel says so.
 
-**Listen** recites from that ayah on, surah after surah. Each word is lit as it is
-recited, and the page turns with the recitation. Pause or stop it in the corner.
+**Listen** recites from the ayah picked on, surah after surah. Each word is lit as it is
+recited (or the ayah, where a recording has no times for its words), and the page turns with
+the recitation. In the player under the page, pause, go an
+ayah back or on, change the speed, or have each ayah, or a passage, said again 2, 3, 5 or 10
+times, or until you stop it, to learn it. Click the reciter's name to choose another: there
+are 235 recitations by 218 reciters, all in the riwayah of Hafs from Asim, to search by name,
+and star the ones you like. Some are not of the whole Quran; the list says which.
 
-**Recite from memory** (desktop app) hides the text from that ayah to the end of the surah
-and listens as you recite. Begin when the bar says to: the mic is open then. Each word
-comes back as you reach it: in plain ink when right, in rose when you said another word
-(hover it to see what was heard), underlined in rose when you skipped it, and underlined
-with amber dots when the model could not make it out clearly enough to say. Say another
-ayah in place of the next, and the word you should have said shows as a hint. A quiet
-sound marks each mistake (the bell in the bar turns it off). The page turns as you go.
+**Recite from memory** (desktop and phone apps) hides the ayahs you choose, this page's to
+begin with, and listens as you recite. Begin when the bar says to: the mic is open then. Each
+word comes back as you reach it: plain when right, underlined with a red wave when you said
+another word, with two red lines when you skipped it, and with amber dots when the model
+could not make it out clearly enough to say. A quiet sound marks each mistake (you can turn it off
+before you begin). The page turns as you go.
+
+Stuck? The large **Next word** button (H) shows the next one, as does touching its outlined
+place on the page, and **Show ayah** shows the rest of the ayah. Say
+another ayah in place of the next, and the word you should have said shows by itself. A word
+shown to you keeps an outline and is counted apart: it is never counted as right.
+
+Reaching the last word, or **Finish**, shows how it went: each ayah to go over, with the words
+in it and what was heard, to listen to or to recite again.
+
+**Practise without the microphone** hides the same ayahs and leaves the checking to you: say
+them, and show each word when you need it. It needs no download, and works in the extension too.
+
 Pause between ayahs as you normally would: each pause sends what you just recited to be
-checked. Stop in the corner to see how it went. The first time, the app downloads the
-recitation model (167 MB) once. After that
+checked. The first time, the app downloads the recitation model once: 167 MB, and 88 MB more on an iPhone 11 or its like. After that
 it runs offline, and your voice is never recorded or sent anywhere. It checks the words
 only, not tajweed or harakat. The isti'adha and basmala before you start are ignored.
 
@@ -194,16 +220,18 @@ Quran's text, or to go somewhere: `50` (a page), `2:255` (an ayah), `البقر�
 
 | Key | Does |
 | --- | --- |
-| ← / Page Down / Space | Next page (a Mushaf turns leftward) |
-| → / Page Up | Previous page |
+| ← | Next page (a Mushaf turns leftward) |
+| → | Previous page |
+| Space, Page Down / Page Up | On, or back: down a page taller than the window, then to the next |
 | Home / End | First / last page |
 | Ctrl+K, Ctrl+F, Ctrl+G or / | Search and go to |
-| + / − / 0 | Zoom in / out / reset |
-| D | Day, paper, night and auto themes |
+| + / − / 0 | Text larger / smaller / as printed |
+| D | The next mood |
 | F | Focus mode on or off |
 | T | Tafsir of the ayah picked (or the first on the page) |
 | P | Listen from the ayah picked; pause and go on |
-| R | Recite from memory from the ayah picked (or the first on the page); stop |
+| R | Recite from memory from the ayah picked (or the first on the page); finish |
+| H | Reciting: show the next word |
 | B | Bookmark this place |
 | M | The bookmarks |
 | I | The index of surahs and juz |
@@ -381,7 +409,7 @@ Reciting from memory takes an iPhone 11 or an iPad of its age, or later. On thos
 whose GPU can't run the speech model, the processor does, given less to hear at a time
 (`is_frugal` in `src/recite/mod.rs`): its encoder in Core ML, 88 MB more to download, made by
 `tools/recite-model/encoder.py`, and the rest in whisper.cpp, compiled for that processor by
-`.cargo/config.toml`.
+`.cargo/config.toml`. If that encoder can't be downloaded, whisper.cpp does it all, more slowly.
 
 ### Build for Android
 
@@ -419,7 +447,8 @@ crates/             mushaf-protocol (hook payloads → events), mushaf-ipc (the 
                     mushaf-cli (the `mushaf` command)
 extensions/mushaf/  the reader as an extension of another app: one HTML page for a sandboxed
                     frame, and extension.json listing its fonts; both go on each release
-tools/build-data/   builds data/ from the Quran.com API and checks every page
+tools/build-data/   builds data/ from the Quran.com API and checks every page, and the list of
+                    reciters from MP3Quran's (pnpm build-reciters)
 tests/visual/       every page in Chromium and WebKit: screenshots, and no line overflowing
 data/               the built data, committed: quran-meta.json, search-text.json, packs/qcf-v2/
 ```
@@ -462,8 +491,8 @@ the reason.
 - Tafsir and translation, fetched when asked for: al-Tafsir al-Muyassar (KFGQPC), Tafsir
   al-Sa'di, Tafsir Ibn Kathir (Arabic, and in English abridged by Darussalam), and the
   Saheeh International translation, through the [Quran.com API](https://api-docs.quran.foundation).
-- Recitations and each word's timing: [Quran.com](https://quran.com) and
-  [QuranicAudio](https://quranicaudio.com).
+- Recitations, and when each ayah and word is heard: [MP3Quran](https://mp3quran.net), through
+  its free API.
 - Reciting from memory:
   [whisper-small-ar-quran-mix-norm](https://huggingface.co/deepdml/whisper-small-ar-quran-mix-norm)
   by deepdml (Apache-2.0), converted to GGML for

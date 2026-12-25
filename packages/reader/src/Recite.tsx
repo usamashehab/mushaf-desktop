@@ -1,24 +1,37 @@
-// Reciting from memory: the text hidden from an ayah on, the reciter heard, and each
-// word shown as it is reached: right, wrong (with what was heard), or missed.
+// Reciting from memory: the text of a range hidden, the reciter heard, and each word shown
+// as it is reached: right, wrong (with what was heard), or missed. A word the reciter asks
+// for is shown, and never counted as remembered.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
+  afterRetry,
+  countOutcomes,
+  firstWords,
   followEnd,
   followSoFar,
   followStretch,
+  isComplete,
+  nextToShow,
   NOT_FOLLOWING,
   notInText,
+  outcomesOf,
+  printedGrades,
+  printedKey,
   reciteIndex,
   recitalOf,
-  tally,
+  restOfAyah,
+  toGoOver,
+  type AyahRange,
   type AyahRef,
   type Following,
+  type OutcomeCounts,
+  type PracticedWord,
   type Recital,
   type ReciteWord,
-  type WordGrade,
+  type WordGrade, withDoubts 
 } from '@mushaf/core'
-import { Bell, BellOff, Download, Eye, EyeOff, Mic, RotateCcw, Square, X } from 'lucide-react'
+import { Eye, Lightbulb, Mic, MicOff, Square } from 'lucide-react'
 
 import { useReader } from './context.tsx'
 import type { ReaderData, ReciteBridge } from './platform.ts'
@@ -26,28 +39,65 @@ import { nudge, wakeSound } from './sound.ts'
 
 // The least time between two alerts, so a run of mistakes sounds once.
 const ALERT_EVERY = 2000
+// The longest the mic is waited for to close, before it is opened again all the same.
+const CLOSING = 5000
 
-export type RecitePhase = 'off' | 'needs-model' | 'downloading' | 'starting' | 'listening' | 'finishing' | 'done'
+export type RecitePhase = 'off' | 'starting' | 'listening' | 'finishing' | 'done'
 
-/** How a word on the page shows while reciting: hidden until reached, then graded. */
+/** How a word on the page shows while reciting: hidden until reached or asked for, then graded. */
 export interface WordMark {
-  mark: 'hidden' | 'hint' | WordGrade
+  mark: 'hidden' | 'hint' | 'shown' | WordGrade
   /** For a wrong word, what was heard instead. */
   heard?: string | undefined
+  /** The hidden word the reciter has come to. */
+  isNext?: boolean
+  /** Shown before it was recited, on asking or as a hint: not remembered, however it was then said. */
+  isHelped?: boolean
 }
 
-// Where words sharing one printed word disagree, the worse grade shows.
-const WORSE: Record<WordGrade, number> = { ok: 0, unclear: 1, missed: 2, wrong: 3 }
+/** The speech model: whether it is on the device, its size, and its download. */
+export interface ModelState {
+  isReady: boolean
+  size: number
+  /** The share downloaded, 0–1, while it downloads. */
+  progress: number | undefined
+  hasFailed: boolean
+}
 
-const wordKey = (surah: number, ayah: number, position: number) => `${surah}:${ayah}:${position}`
+/** A recital that is over: how it went, and how each ayah recited again since went. */
+export interface Review {
+  range: AyahRange
+  /** The last ayah reached, if any was. */
+  reached: AyahRef | undefined
+  outcomes: PracticedWord[]
+  counts: OutcomeCounts
+  /** Runs of words heard that are not in the text, each a mistake: a word put in, another ayah. */
+  extras: string[]
+  /** Recited to its last word, rather than stopped, or cut off. */
+  isComplete: boolean
+  /** By ayah, what is left to go over in it since it was recited again; nothing, once it was right. */
+  retries: ReadonlyMap<number, PracticedWord[]>
+}
 
-/**
- * A recital, from an ayah to the end of its surah: the mic heard through `bridge`,
- * graded against the Mushaf as it goes.
- */
-export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, isAlerting = true) {
+const NONE: ReadonlySet<string> = new Set()
+const isBusy = (phase: RecitePhase) => phase === 'starting' || phase === 'listening' || phase === 'finishing'
+
+interface ReciteOptions {
+  /** A quiet sound at a mistake. */
+  isAlerting: boolean
+  /** Each ayah's first word shows from the start. */
+  showFirstWords: boolean
+}
+
+/** A recital of some ayahs: the mic heard through `bridge`, graded against the Mushaf as it goes. */
+export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { isAlerting, showFirstWords }: ReciteOptions) {
   const [phase, setPhase] = useState<RecitePhase>('off')
-  const [from, setFrom] = useState<AyahRef>()
+  const phaseRef = useRef(phase)
+  const go = useCallback((next: RecitePhase) => {
+    phaseRef.current = next
+    setPhase(next)
+  }, [])
+  const [range, setRange] = useState<AyahRange>()
   // What has been heard: each stretch ended by a pause, and the one going on.
   const [following, setFollowing] = useState<Following>(NOT_FOLLOWING)
   // The same, for the mic's events, which come between renders.
@@ -55,163 +105,334 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, is
   // The words heard right so far: while listening, one stays so, rather than hide again for
   // the moment the model takes to hear its stretch again at the pause.
   const heardRight = useRef(new Set<number>())
+  // The printed words shown before they were recited.
+  const [shown, setShown] = useState(NONE)
   const [level, setLevel] = useState(0)
-  const [progress, setProgress] = useState<{ bytes: number; total: number }>()
-  const [modelSize, setModelSize] = useState(0)
+  const [model, setModel] = useState<ModelState>()
   const [error, setError] = useState<string>()
-  const [isHidden, setIsHidden] = useState(true)
+  const [review, setReview] = useState<Review>()
+  // Without the mic: the reciter checks themself, showing each word as they come to it.
+  const [isQuiet, setIsQuiet] = useState(false)
+  // An ayah of the review recited again: how it goes is added to the review, not a new one.
+  const isRetry = useRef(false)
   // The mistakes alerted already, by word; how many alerts so far, and when the last was.
   const alerted = useRef(new Set<number>())
   const [alerts, setAlerts] = useState(0)
   const lastAlert = useRef(0)
-  const phaseRef = useRef(phase)
-  phaseRef.current = phase
+  // How many careful hearings there have been.
+  const [hearings, setHearings] = useState(0)
 
   const index = useMemo(() => (data.searchText ? reciteIndex(data.searchText, data.layout) : undefined), [data.searchText, data.layout])
-  const words: ReciteWord[] = useMemo(() => {
-    if (!from || !index) {
-      return []
-    }
-    const count = data.meta.surahs[from.surah - 1]?.ayahCount ?? from.ayah
-
-    return index.words(from, { surah: from.surah, ayah: count })
-  }, [from, index, data.meta])
+  const words: ReciteWord[] = useMemo(
+    () => (range && index ? index.words({ surah: range.surah, ayah: range.from }, { surah: range.surah, ayah: range.to }) : []),
+    [range, index],
+  )
   const expected = useMemo(() => words.map(word => word.token), [words])
   const expectedRef = useRef(expected)
   expectedRef.current = expected
-  const recital: Recital | undefined = useMemo(() => (from ? recitalOf(following, expected) : undefined), [from, following, expected])
+  const recital: Recital | undefined = useMemo(
+    () => (range && index ? withDoubts(recitalOf(following, expected), index.hasWord) : undefined),
+    [range, index, following, expected],
+  )
+  const given = useMemo(() => (showFirstWords ? firstWords(words) : NONE), [showFirstWords, words])
 
   const keep = useCallback((next: Following) => {
     followingRef.current = next
     setFollowing(next)
   }, [])
 
+  /** Whether the mic is still wanted, as asked after waiting for it. */
+  const isIn = useCallback((one: RecitePhase) => phaseRef.current === one, [])
+
+  // The mic closes in its own time, telling when it has (`onEnded`); it is opened again
+  // only after, so that one recital's end is never taken for the next one's.
+  const closing = useRef<Promise<void>>(Promise.resolve())
+  const closed = useRef(() => {})
+  const endedEarly = useRef<{ failure: string | null }>(undefined)
+  const closeMic = useCallback(() => {
+    closing.current = new Promise(resolve => {
+      const timer = setTimeout(resolve, CLOSING)
+      closed.current = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+    void bridge?.stop()
+  }, [bridge])
+
+  const quiet = useRef(isQuiet)
+  quiet.current = isQuiet
+  const close = useRef(() => {})
+  const stop = useCallback(() => {
+    if (!isIn('listening')) {
+      return
+    }
+    // Nothing was heard, so there is nothing to say of it.
+    if (quiet.current) {
+      close.current()
+
+      return
+    }
+    go('finishing')
+    closeMic()
+  }, [go, isIn, closeMic])
+
   useEffect(() => {
     if (!bridge) {
       return
     }
+    // What the mic of a recital given up still says is not the next one's.
+    const isHeard = () => phaseRef.current === 'listening' || phaseRef.current === 'finishing'
     const stops = [
-      bridge.onHeard(text => keep(followStretch(followingRef.current, text, expectedRef.current))),
-      ...(bridge.onHearing ? [bridge.onHearing(text => keep(followSoFar(followingRef.current, text, expectedRef.current)))] : []),
+      bridge.onHeard(text => {
+        if (!isHeard()) {
+          return
+        }
+        // The careful hearing stands: what an earlier one had, and it has not, is not kept.
+        heardRight.current = new Set()
+        setHearings(count => count + 1)
+        keep(followStretch(followingRef.current, text, expectedRef.current))
+        if (isComplete(recitalOf(followingRef.current, expectedRef.current))) {
+          stop()
+        }
+      }),
+      ...(bridge.onHearing ? [bridge.onHearing(text => isHeard() && keep(followSoFar(followingRef.current, text, expectedRef.current)))] : []),
       bridge.onLevel(setLevel),
       bridge.onEnded(failure => {
         setLevel(0)
+        closed.current()
+        // The mic failed as soon as it opened: `begin` is still to hear that it did.
+        if (phaseRef.current === 'starting') {
+          endedEarly.current = { failure }
+
+          return
+        }
+        // Of a recital closed: nothing is asked of it any more.
+        if (!isHeard()) {
+          return
+        }
         keep(followEnd(followingRef.current))
         if (failure) {
           setError(failure)
         }
-        if (phaseRef.current === 'listening' || phaseRef.current === 'finishing') {
-          setPhase('done')
-        }
+        go('done')
       }),
     ]
 
     return () => stops.forEach(stop => stop())
-  }, [bridge, keep])
+  }, [bridge, keep, go, stop])
 
-  const listen = useCallback(async () => {
-    if (!bridge) {
-      return
-    }
-    setPhase('starting')
+  /** Finds out whether the speech model is on the device. */
+  const checkModel = useCallback(async () => {
     try {
-      await bridge.start()
-      setPhase('listening')
+      const { ready, size } = (await bridge?.model()) ?? { ready: false, size: 0 }
+      setModel(before => ({ isReady: ready, size, progress: before?.progress, hasFailed: false }))
     } catch (failure) {
       setError(String(failure))
-      setPhase('done')
     }
   }, [bridge])
-
-  const start = useCallback(
-    async (ayah: AyahRef) => {
-      if (!bridge || !index || phaseRef.current === 'listening' || phaseRef.current === 'starting' || phaseRef.current === 'finishing') {
-        return
-      }
-      // Started from a click: sound readied now can alert later.
-      wakeSound()
-      setFrom({ surah: ayah.surah, ayah: ayah.ayah })
-      heardRight.current = new Set()
-      alerted.current = new Set()
-      keep(NOT_FOLLOWING)
-      setError(undefined)
-      setIsHidden(true)
-      try {
-        const model = await bridge.model()
-        setModelSize(model.size)
-        if (!model.ready) {
-          setPhase('needs-model')
-
-          return
-        }
-      } catch (failure) {
-        setError(String(failure))
-        setPhase('done')
-
-        return
-      }
-      await listen()
-    },
-    [bridge, index, listen, keep],
-  )
 
   const download = useCallback(async () => {
     if (!bridge) {
       return
     }
-    setPhase('downloading')
-    setProgress(undefined)
+    setModel(before => ({ isReady: false, size: before?.size ?? 0, progress: 0, hasFailed: false }))
     try {
-      await bridge.download((bytes, total) => setProgress({ bytes, total }))
-    } catch (failure) {
-      setError(String(failure))
-      setPhase('needs-model')
-
-      return
-    }
-    setError(undefined)
-    await listen()
-  }, [bridge, listen])
-
-  const stop = useCallback(() => {
-    if (phaseRef.current === 'listening') {
-      setPhase('finishing')
-      void bridge?.stop()
+      await bridge.download((bytes, total) => setModel(before => before && { ...before, progress: total > 0 ? bytes / total : 0 }))
+      setModel(before => before && { ...before, isReady: true, progress: undefined })
+    } catch {
+      setModel(before => before && { ...before, progress: undefined, hasFailed: true })
     }
   }, [bridge])
 
-  const close = useCallback(() => {
-    if (phaseRef.current === 'listening') {
-      void bridge?.stop()
+  // Each recital's own number: what an earlier one was waiting for is not this one's.
+  const attempt = useRef(0)
+  const opening = useRef<Promise<void>>(Promise.resolve())
+  const begin = useCallback(
+    async (next: AyahRange, { isRetry: retry = false, isQuiet: isAlone = false } = {}) => {
+      if ((!bridge && !isAlone) || !index || isBusy(phaseRef.current)) {
+        return
+      }
+      const mine = ++attempt.current
+      const wasDone = phaseRef.current === 'done'
+      // Started from a click: sound readied now can alert later.
+      wakeSound()
+      isRetry.current = retry
+      setIsQuiet(isAlone)
+      setRange(next)
+      setShown(NONE)
+      heardRight.current = new Set()
+      alerted.current = new Set()
+      setAlerts(0)
+      keep(NOT_FOLLOWING)
+      setError(undefined)
+      if (!bridge || isAlone) {
+        go('listening')
+
+        return
+      }
+      go('starting')
+      await opening.current
+      await closing.current
+      if (mine !== attempt.current) {
+        return
+      }
+      endedEarly.current = undefined
+      const opened = bridge.start()
+      opening.current = opened.catch(() => {})
+      try {
+        await opened
+        const ended = endedEarly.current as { failure: string | null } | undefined
+        if (ended) {
+          throw ended.failure ?? 'the microphone closed'
+        }
+        // Closed while the mic was opening: it is not wanted any more.
+        if (mine === attempt.current) {
+          go('listening')
+        } else {
+          closeMic()
+        }
+      } catch (failure) {
+        if (mine === attempt.current) {
+          setError(String(failure))
+          go(retry && wasDone ? 'done' : 'off')
+        }
+      }
+    },
+    [bridge, index, keep, go, closeMic],
+  )
+  const start = useCallback(
+    (next: AyahRange, isAlone = false) => {
+      if (!isBusy(phaseRef.current)) {
+        setReview(undefined)
+        void begin(next, { isQuiet: isAlone })
+      }
+    },
+    [begin],
+  )
+  /** Recites one ayah of the review again. */
+  const retry = useCallback((ayah: AyahRef) => void begin({ surah: ayah.surah, from: ayah.ayah, to: ayah.ayah }, { isRetry: true }), [begin])
+
+  const giveUp = useCallback(() => {
+    attempt.current++
+    if (isIn('listening') && !quiet.current) {
+      closeMic()
     }
-    setPhase('off')
-    setFrom(undefined)
+    go('off')
+    setRange(undefined)
+    setReview(undefined)
+    setShown(NONE)
     keep(NOT_FOLLOWING)
     setError(undefined)
-  }, [bridge, keep])
+  }, [keep, go, isIn, closeMic])
+  close.current = giveUp
+
+  /** Gives up the mic while it is opening: back to the review an ayah was being recited again from, if one was. */
+  const cancel = useCallback(() => {
+    if (isRetry.current && isIn('starting')) {
+      attempt.current++
+      go('done')
+    } else {
+      giveUp()
+    }
+  }, [giveUp, go, isIn])
 
   // Leaving the reader leaves no mic open.
   useEffect(
     () => () => {
-      if (phaseRef.current === 'listening') {
+      attempt.current++
+      if (phaseRef.current === 'listening' && !quiet.current) {
         void bridge?.stop()
       }
     },
     [bridge],
   )
 
-  const isOn = phase !== 'off'
+  // Over: how it went, or how the ayah recited again did.
+  useEffect(() => {
+    if (phase !== 'done' || !recital || !range) {
+      return
+    }
+    const extras = recital.extras.map(run => run.words.join(' '))
+    if (isRetry.current) {
+      // Said right this time, an ayah's first word is right, given or not.
+      const outcomes = outcomesOf(words, recital, shown)
+      if (recital.reached > 0 || extras.length > 0) {
+        setReview(before => {
+          if (!before) {
+            return before
+          }
+          const retries = new Map(before.retries)
+          const first = toGoOver(before.outcomes).find(one => one.ayah === range.from)?.words ?? []
+          const had = retries.get(range.from) ?? []
+          const left = afterRetry(had.length > 0 ? had : first, outcomes)
+          // Said among other words, or short of its end, it is not set right: not even if it
+          // had been, the time before. Its first mistakes stand.
+          if (left.length === 0 && (extras.length > 0 || error || !isComplete(recital))) {
+            retries.delete(range.from)
+          } else {
+            retries.set(range.from, left)
+          }
+
+          return { ...before, retries }
+        })
+      }
+
+      return
+    }
+    const outcomes = outcomesOf(words, recital, shown, given)
+    setReview({
+      range,
+      reached: recital.reached > 0 ? words[recital.reached - 1] : undefined,
+      outcomes,
+      counts: countOutcomes(outcomes),
+      extras,
+      isComplete: isComplete(recital) && !error,
+      retries: new Map(),
+    })
+    // The recital is whole once the phase is `done`; nothing after changes it.
+  }, [phase])
+
+  const isLive = phase === 'listening' || phase === 'finishing'
   // Another text heard in place of the next words: the word the reciter should say there,
   // the ayah's first if they strayed at its start, is shown as a hint until they say it.
   const lastStray = recital ? notInText(recital).at(-1) : undefined
-  const hintAt = recital && lastStray && lastStray.at >= recital.reached && recital.grades[lastStray.at] === undefined && (phase === 'listening' || phase === 'finishing') ? lastStray.at : undefined
+  const hintAt = recital && isLive && lastStray && lastStray.at >= recital.reached && recital.grades[lastStray.at] === undefined ? lastStray.at : undefined
+  const show = useCallback((keys: string[]) => setShown(before => (keys.every(key => before.has(key)) ? before : new Set([...before, ...keys]))), [])
+  useEffect(() => {
+    const word = hintAt === undefined ? undefined : words[hintAt]
+    if (word) {
+      show([printedKey(word)])
+    }
+  }, [hintAt, words, show])
+
+  // What the reciter asks for goes only to the page and the counts, never to what was heard.
+  // Asked for while the mic is still opening too: a reciter stuck at the start need not wait.
+  const canAsk = phase === 'listening' || phase === 'starting'
+  const nextAt = useMemo(
+    () => (recital && canAsk ? nextToShow(words, recital, new Set([...shown, ...given])) : undefined),
+    [recital, canAsk, words, shown, given],
+  )
+  const showNext = useCallback(() => {
+    if (nextAt !== undefined) {
+      show([printedKey(words[nextAt] as ReciteWord)])
+    }
+  }, [nextAt, words, show])
+  const showAyah = useCallback(() => {
+    if (nextAt !== undefined) {
+      show(restOfAyah(words, nextAt).filter(key => !given.has(key)))
+    }
+  }, [nextAt, words, given, show])
+
   // A mistake not heard before, while listening: a word wrong or left out, an ayah
   // forgotten, or another said in its place. Each sounds once, quietly.
   useEffect(() => {
-    if (!recital || (phase !== 'listening' && phase !== 'finishing')) {
+    if (!recital || !isLive) {
       return
     }
-    const fresh = recital.grades.flatMap((grade, i) => ((grade === 'wrong' || grade === 'missed') && !alerted.current.has(i) ? [i] : []))
+    const isMistake = (grade: WordGrade | undefined, i: number) =>
+      grade === 'wrong' || (grade === 'missed' && !shown.has(printedKey(words[i] as ReciteWord)))
+    const fresh = recital.grades.flatMap((grade, i) => (isMistake(grade, i) && !alerted.current.has(i) ? [i] : []))
     const isNewHint = hintAt !== undefined && !alerted.current.has(hintAt)
     if (fresh.length === 0 && !isNewHint) {
       return
@@ -233,195 +454,182 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, is
         nudge()
       }
     }
-  }, [recital, hintAt, phase, isAlerting, bridge])
+  }, [recital, words, shown, hintAt, isLive, isAlerting, bridge])
 
   const marks = useMemo(() => {
     const marks = new Map<string, WordMark>()
-    if (!isOn || !recital || phase === 'needs-model' || phase === 'downloading') {
+    if (phase === 'done') {
+      const put = (word: PracticedWord) => marks.set(printedKey(word), { mark: word.outcome, heard: word.heard, isHelped: word.isShown })
+      for (const word of review?.outcomes ?? []) {
+        // In an ayah recited again, what is left to go over in it stands instead.
+        if (word.outcome === 'ok' || !review?.retries.has(word.ayah)) {
+          put(word)
+        }
+      }
+      for (const left of review?.retries.values() ?? []) {
+        left.forEach(put)
+      }
+
+      return marks
+    }
+    if (!recital || phase === 'off') {
       heardRight.current = new Set()
 
       return marks
     }
-    words.forEach((word, i) => {
-      const key = wordKey(word.surah, word.ayah, word.position)
-      const isListening = phase !== 'done'
-      const grade = recital.grades[i] ?? (isListening && heardRight.current.has(i) ? 'ok' : undefined)
-      if (grade === 'ok') {
-        heardRight.current.add(i)
-      } else if (grade !== undefined) {
-        heardRight.current.delete(i)
-      }
-      const before = marks.get(key)
-      if (grade === undefined) {
-        if (i === hintAt && (!before || before.mark === 'hidden')) {
-          marks.set(key, { mark: 'hint' })
-        } else if (!before && isHidden && isListening) {
-          marks.set(key, { mark: 'hidden' })
+    const graded = printedGrades(
+      words,
+      words.map((_, i) => {
+        const grade = recital.grades[i]
+        if (grade === 'ok') {
+          heardRight.current.add(i)
+        } else if (grade !== undefined) {
+          heardRight.current.delete(i)
         }
 
-        return
-      }
-      if (!before || before.mark === 'hidden' || before.mark === 'hint' || WORSE[grade] > WORSE[before.mark]) {
-        marks.set(key, { mark: grade, heard: recital.heardAs[i] })
+        return grade ?? (heardRight.current.has(i) ? 'ok' : undefined)
+      }),
+    )
+    const nextKey = nextAt === undefined ? undefined : printedKey(words[nextAt] as ReciteWord)
+    words.forEach((word, i) => {
+      const key = printedKey(word)
+      const at = graded.get(key)
+      // Practising alone, every word is one shown: none is marked for it.
+      const isHelped = shown.has(key) && !isQuiet
+      if (at) {
+        marks.set(key, { mark: isHelped && at.grade === 'missed' ? 'shown' : at.grade, heard: recital.heardAs[at.index], isHelped })
+      } else if (i === hintAt) {
+        marks.set(key, { mark: 'hint', isHelped: true })
+      } else if (!marks.has(key)) {
+        marks.set(key, { mark: isQuiet && shown.has(key) ? 'ok' : shown.has(key) || given.has(key) ? 'shown' : 'hidden', isHelped, isNext: key === nextKey })
       }
     })
 
     return marks
-  }, [isOn, recital, words, isHidden, phase, hintAt])
+  }, [recital, words, phase, hintAt, shown, given, review, isQuiet, nextAt])
 
-  // Where the reciter has got to: the last word reached, or the first to recite.
-  const at = recital && recital.reached > 0 ? words[recital.reached - 1] : words[0]
+  // A word that showed while its stretch was still being heard, and at the pause turned out
+  // not to have been said, has been read all the same: it stays, as a word shown.
+  const seen = useRef(new Set<string>())
+  useEffect(() => {
+    if (!isLive) {
+      seen.current = new Set()
+
+      return
+    }
+    for (const [key, { mark }] of marks) {
+      if (mark !== 'hidden') {
+        seen.current.add(key)
+      }
+    }
+  }, [marks, isLive])
+  useEffect(() => {
+    const again = [...marks].flatMap(([key, { mark }]) => (mark === 'hidden' && seen.current.has(key) ? [key] : []))
+    if (again.length > 0) {
+      show(again)
+    }
+    // Judged at each careful hearing, not as the marks change between two.
+  }, [hearings])
+
+  // Where the reciter has got to: the last word reached, or shown if that is further on.
+  const reachedAt = Math.max((recital?.reached ?? 0) - 1, words.findLastIndex(word => shown.has(printedKey(word))), 0)
+  const counts = useMemo(() => countOutcomes(recital ? outcomesOf(words, recital, shown, given) : []), [recital, words, shown, given])
 
   return {
     phase,
-    isOn,
-    from,
+    /** The mic is open, or opening, or hearing the last of it. */
+    isBusy: isBusy(phase),
+    range,
     level,
-    progress,
-    modelSize,
+    model,
     error,
-    isHidden,
-    setIsHidden,
     alerts,
     recital,
-    words,
-    marks,
-    at,
+    counts,
+    strays: recital ? notInText(recital).length : 0,
+    at: words[reachedAt],
     hint: hintAt === undefined ? undefined : words[hintAt],
-    start,
+    review,
+    checkModel,
     download,
+    start,
+    retry,
     stop,
-    close,
-    again: () => from && void start(from),
-    markOf: (surah: number, ayah: number, position: number) => marks.get(wordKey(surah, ayah, position)),
+    close: giveUp,
+    cancel,
+    isQuiet,
+    /** Whether there is a word left to show. */
+    hasNext: nextAt !== undefined,
+    showNext,
+    showAyah,
+    markOf: useCallback((surah: number, ayah: number, position: number) => marks.get(printedKey({ surah, ayah, position })), [marks]),
   }
 }
 
 export type ReciteSession = ReturnType<typeof useRecite>
 
-/** While reciting: where from, how loud the mic is, how it is going, and stop. */
-export function ReciteBar({ recite }: { recite: ReciteSession }) {
-  const { t, n, surahName, settings, update } = useReader()
-  const { phase, from, recital, words, error } = recite
-  if (phase === 'off' || !from) {
+/** While reciting: where the reciter has got to, how it is going, the help to ask for, and finish. */
+export function ReciteDock({ recite }: { recite: ReciteSession }) {
+  const { t, n, surahName } = useReader()
+  const { phase, range, recital, counts, hint, at, isQuiet, hasNext } = recite
+  if (!recite.isBusy || !range) {
     return null
   }
-  const counts = recital ? tally(recital) : { ok: 0, unclear: 0, wrong: 0, missed: 0, extra: 0, strays: 0 }
-  // Words heard that are not in the text: another ayah, say, recited in place of this one.
-  const strays = recital ? notInText(recital) : []
-  const { hint } = recite
-  const place = t.ayahOf(surahName(from.surah), n(from.ayah))
-  const megabytes = (bytes: number) => n(Number((bytes / 1048576).toFixed(0)))
-  const reachedAyah = recital && recital.reached > 0 ? words[recital.reached - 1] : undefined
-
-  const close = (
-    <button type="button" className="icon-button" onClick={recite.close} title={t.close} aria-label={t.close}>
-      <X size={16} />
-    </button>
-  )
-
-  if (phase === 'needs-model' || phase === 'downloading') {
-    const share = recite.progress && recite.progress.total > 0 ? recite.progress.bytes / recite.progress.total : 0
-
-    return (
-      <div className="recite-bar is-setup" role="region" aria-label={t.recite}>
-        <div className="recite-setup">
-          <strong>{t.reciteModelTitle}</strong>
-          <span>{t.reciteModelHint(megabytes(recite.modelSize))}</span>
-          {phase === 'downloading' ? (
-            <div className="recite-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
-              <span style={{ width: `${share * 100}%` }} />
-            </div>
-          ) : null}
-          {error ? <span className="recite-error">{t.reciteModelFailed}</span> : null}
-        </div>
-        {phase === 'needs-model' ? (
-          <button type="button" className="recite-action" onClick={() => void recite.download()}>
-            <Download size={16} />
-            {t.download}
-          </button>
-        ) : (
-          <span className="recite-percent">
-            {n(Math.round(share * 100))}
-            {t.percent}
-          </span>
-        )}
-        {phase === 'needs-model' ? close : null}
-      </div>
-    )
-  }
-
-  if (phase === 'done') {
-    return (
-      <div className="recite-bar is-done" role="region" aria-label={t.recite}>
-        <div className="recite-summary">
-          <strong>{error ? t.reciteFailed : reachedAyah ? t.recitedTo(t.ayahOf(surahName(reachedAyah.surah), n(reachedAyah.ayah))) : t.recitedNothing}</strong>
-          {error ? (
-            <span className="recite-error">{error}</span>
-          ) : (
-            <span className="recite-counts">
-              <span className="is-ok">{t.reciteRight(n(counts.ok))}</span>
-              <span className="is-wrong">{t.reciteWrong(n(counts.wrong))}</span>
-              <span className="is-missed">{t.reciteMissed(n(counts.missed))}</span>
-              {counts.strays > 0 ? <span className="is-wrong">{t.reciteStrays(n(counts.strays))}</span> : null}
-              {counts.unclear > 0 ? <span className="is-unclear">{t.reciteUnclear(n(counts.unclear))}</span> : null}
-            </span>
-          )}
-          {!error && strays.length > 0 ? <span className="recite-stray">{t.reciteNotInText(strays.map(run => run.words.join(' ')).join(' … '))}</span> : null}
-        </div>
-        <button type="button" className="icon-button" onClick={recite.again} title={t.reciteAgain} aria-label={t.reciteAgain}>
-          <RotateCcw size={16} />
-        </button>
-        {close}
-      </div>
-    )
-  }
-
-  const isListening = phase === 'listening'
+  const isListening = phase === 'listening' && !isQuiet
+  const mistakes = counts.wrong + counts.missed + recite.strays
   // The mic open and nothing heard yet: the moment to begin, said plainly, as words said
   // before it are not heard.
   const isReady = isListening && (recital?.reached ?? 0) === 0 && !hint
+  const surah = surahName(range.surah)
+  const title =
+    phase === 'starting'
+      ? t.reciteStarting
+      : phase === 'finishing'
+        ? t.reciteFinishing
+        : isReady
+          ? t.reciteGo(t.ayahOf(surah, n(range.from)))
+          : t.reciteProgress(surah, n(at?.ayah ?? range.from), n(range.to))
 
   return (
-    <div className="recite-bar" role="region" aria-label={t.recite}>
+    <div className="dock is-reciting" role="region" aria-label={t.recite}>
       {recite.alerts > 0 ? <span key={recite.alerts} className="recite-flash" aria-hidden="true" /> : null}
-      <span className={`recite-mic${isListening ? ' is-live' : ''}${isReady ? ' is-ready' : ''}`} style={{ ['--level' as string]: recite.level }} aria-hidden="true">
-        <Mic size={17} />
-        {recite.alerts > 0 ? <span key={recite.alerts} className="recite-alert" /> : null}
+      <span className="sr-only" role="status">
+        {title} {hint || isQuiet ? '' : t.reciteMistakes(n(mistakes))}
       </span>
-      <span className="recitation-place">
-        <strong>{phase === 'starting' ? t.reciteStarting : phase === 'finishing' ? t.reciteFinishing : isReady ? t.reciteGo(place) : t.recitingFrom(place)}</strong>
-        {hint ? (
-          <span className="recite-hint">{hint.position === 1 ? t.reciteAyahBegins(hint.token) : t.reciteNextWord(hint.token)}</span>
-        ) : (
-          <span className="recite-counts">
-            <span className="is-ok">{t.reciteRight(n(counts.ok))}</span>
-            <span className="is-wrong">{t.reciteMistakes(n(counts.wrong + counts.missed + counts.strays))}</span>
-            {counts.unclear > 0 ? <span className="is-unclear">{t.reciteUnclear(n(counts.unclear))}</span> : null}
-          </span>
-        )}
-      </span>
-      <button
-        type="button"
-        className="icon-button"
-        onClick={() => update(current => ({ ...current, reciteAlert: !current.reciteAlert }))}
-        title={settings.reciteAlert ? t.reciteAlertOff : t.reciteAlertOn}
-        aria-pressed={settings.reciteAlert}
-      >
-        {settings.reciteAlert ? <Bell size={16} /> : <BellOff size={16} />}
-      </button>
-      <button
-        type="button"
-        className={`icon-button${recite.isHidden ? '' : ' is-on'}`}
-        onClick={() => recite.setIsHidden(!recite.isHidden)}
-        title={recite.isHidden ? t.reciteShowText : t.reciteHideText}
-        aria-pressed={!recite.isHidden}
-      >
-        {recite.isHidden ? <Eye size={16} /> : <EyeOff size={16} />}
-      </button>
-      <button type="button" className="icon-button" onClick={recite.stop} disabled={!isListening} title={`${t.reciteStop} (R)`} aria-label={t.reciteStop}>
-        <Square size={15} />
-      </button>
+      <div className="dock-status">
+        <span className={`recite-mic${isListening ? ' is-live' : ''}${isReady ? ' is-ready' : ''}`} style={{ ['--level' as string]: recite.level }} aria-hidden="true">
+          {isQuiet ? <MicOff size={18} /> : <Mic size={18} />}
+          {recite.alerts > 0 ? <span key={recite.alerts} className="recite-alert" /> : null}
+        </span>
+        <span className="dock-text">
+          <strong>{title}</strong>
+          {hint ? (
+            <span className="recite-hint">{hint.position === 1 ? t.reciteAyahBegins(hint.token) : t.reciteNextWord(hint.token)}</span>
+          ) : isQuiet ? (
+            <span>{hasNext ? t.quietHint : t.quietOver}</span>
+          ) : (
+            <span className="recite-counts">
+              <span className={mistakes > 0 ? 'is-wrong' : ''}>{t.reciteMistakes(n(mistakes))}</span>
+              <span className={counts.shown > 0 ? 'is-shown' : ''}>{t.reciteHinted(n(counts.shown))}</span>
+              {counts.unclear > 0 ? <span className="is-unclear">{t.reciteUnclear(n(counts.unclear))}</span> : null}
+            </span>
+          )}
+        </span>
+        <button type="button" className="button is-small dock-finish" onClick={phase === 'starting' ? recite.cancel : recite.stop} disabled={phase === 'finishing'} title={`${t.reciteStop} (R)`} aria-label={t.reciteStop}>
+          <Square size={14} aria-hidden="true" />
+          {t.finish}
+        </button>
+      </div>
+      <div className="dock-actions">
+        <button type="button" className="button is-primary next-word" onClick={recite.showNext} disabled={!hasNext} title={`${t.nextWord} (H)`}>
+          <Lightbulb size={22} aria-hidden="true" />
+          {t.nextWord}
+        </button>
+        <button type="button" className="button show-ayah" onClick={recite.showAyah} disabled={!hasNext}>
+          <Eye size={19} aria-hidden="true" />
+          {t.showAyah}
+        </button>
+      </div>
     </div>
   )
 }
