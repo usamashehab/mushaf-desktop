@@ -541,11 +541,12 @@ describe('a recital waits at the first word missed', () => {
 
   test('gone on past the last ayah chosen, that ayah is judged on its own words', () => {
     // The ayah alone, with what comes after it, as the app gives it.
-    const only = (surah: number, ayah: number, said: string) => {
+    const only = (surah: number, ayah: number, ...said: string[]) => {
       const own = tokens([surah, ayah], [surah, ayah])
-      const all = [...own, ...index.after({ surah, ayah })]
+      const after = index.after({ surah, ayah })
+      const following = said.reduce((following, one) => followStretch(following, one, own, undefined, after), NOT_FOLLOWING)
 
-      return { ...recitalOf(followStretch(NOT_FOLLOWING, said, all), all, undefined, own.length), whole: own.length }
+      return { ...recitalOf(following, own, undefined, after), whole: own.length }
     }
     // Its last word, left out, is not the one a later ayah ends with.
     expect(only(112, 1, 'قل هو الله الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد')).toMatchObject({ reached: 3, heldAt: 3 })
@@ -555,6 +556,15 @@ describe('a recital waits at the first word missed', () => {
       expect(went).toMatchObject({ reached: went.whole, heldAt: undefined, extras: [] })
       expect(went.grades.every(grade => grade === 'ok')).toBe(true)
     }
+    // Begun again after a pause, it is not gone past, though a later ayah begins, or goes on, as it does.
+    for (const [surah, ayah] of [[55, 47], [55, 63], [37, 165]] as const) {
+      const own = tokens([surah, ayah], [surah, ayah])
+      const begun = own.slice(0, 2).join(' ')
+      expect(only(surah, ayah, begun, begun, own.join(' '))).toMatchObject({ reached: own.length, heldAt: undefined, extras: [] })
+    }
+    // Another ayah is another one, though the text has it further on.
+    expect(only(112, 1, 'قل الله أحد', 'قل أعوذ برب الفلق', 'هو الله أحد').extras).toHaveLength(1)
+    expect(only(112, 1, 'قل هو الله أحد قل أعوذ برب الفلق').extras).toHaveLength(1)
   })
 
   test('a word on its own after an ayah shown is heard', () => {

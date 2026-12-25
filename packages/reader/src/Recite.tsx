@@ -137,11 +137,9 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     () => (range && index ? index.words({ surah: range.surah, ayah: range.from }, { surah: range.surah, ayah: range.to }) : []),
     [range, index],
   )
-  // With what comes after them, which a reciter may go on to without a pause.
-  const expected = useMemo(
-    () => [...words.map(word => word.token), ...(range && index ? index.after({ surah: range.surah, ayah: range.to }) : [])],
-    [words, range, index],
-  )
+  const expected = useMemo(() => words.map(word => word.token), [words])
+  // What comes after them, which a reciter may go on to without a pause.
+  const after = useMemo(() => (range && index ? index.after({ surah: range.surah, ayah: range.to }) : []), [range, index])
   const expectedRef = useRef(expected)
   expectedRef.current = expected
   // An ayah recited again is to be said with no help: its first word is not given.
@@ -153,12 +151,12 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
     return (i: number) => inSight[i] === true
   }, [words, shown, given])
   const recital: Recital | undefined = useMemo(
-    () => (range && index ? recitalOf(following, expected, isFree, words.length) : undefined),
-    [range, index, following, expected, isFree, words],
+    () => (range && index ? recitalOf(following, expected, isFree, after) : undefined),
+    [range, index, following, expected, isFree, after],
   )
   // The same as last drawn, for the mic's events.
-  const text = useRef({ words, isFree })
-  text.current = { words, isFree }
+  const text = useRef({ words, isFree, beyond: after })
+  text.current = { words, isFree, beyond: after }
   const recording = useRef<string>(undefined)
   const takes = useRef<Takes>(new Map())
 
@@ -224,23 +222,23 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         if (!isHeard()) {
           return
         }
-        const { words, isFree } = text.current
+        const { words, isFree, beyond } = text.current
         const before = followingRef.current
-        const after = followStretch(before, said, expectedRef.current, isFree)
-        const got = recitalOf(after, expectedRef.current, isFree).reached
+        const after = followStretch(before, said, expectedRef.current, isFree, beyond)
+        const recital = recitalOf(after, expectedRef.current, isFree, beyond)
         if (at && recording.current !== undefined) {
-          const came = recitalOf({ ...before, hearing: NO_HEARING }, expectedRef.current, isFree).reached
-          takes.current = takesWith(takes.current, words, expectedRef.current, said, at, came, got)
+          const came = recitalOf({ ...before, hearing: NO_HEARING }, expectedRef.current, isFree, beyond).reached
+          takes.current = takesWith(takes.current, words, [...expectedRef.current, ...beyond], said, at, came, recital.reached)
         }
         // The careful hearing stands: what an earlier one had, and it has not, is not kept.
         heardRight.current = new Set()
         setHearings(count => count + 1)
         keep(after)
-        if (isComplete(recitalOf(after, expectedRef.current, isFree, words.length))) {
+        if (isComplete(recital)) {
           stop()
         }
       }),
-      ...(bridge.onHearing ? [bridge.onHearing(said => isHeard() && keep(followSoFar(followingRef.current, said, expectedRef.current, text.current.isFree)))] : []),
+      ...(bridge.onHearing ? [bridge.onHearing(said => isHeard() && keep(followSoFar(followingRef.current, said, expectedRef.current, text.current.isFree, text.current.beyond)))] : []),
       bridge.onLevel(setLevel),
       bridge.onEnded(failure => {
         setLevel(0)
@@ -255,7 +253,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
         if (!isHeard()) {
           return
         }
-        keep(followEnd(followingRef.current, expectedRef.current, text.current.isFree))
+        keep(followEnd(followingRef.current, expectedRef.current, text.current.isFree, text.current.beyond))
         if (failure) {
           setError(failure)
         }
@@ -514,7 +512,7 @@ export function useRecite(bridge: ReciteBridge | undefined, data: ReaderData, { 
   const heldAt = isLive ? recital?.heldAt : undefined
   // A mistake while listening: the reciter stopped at a word missed, going on without it, or
   // other words said on the way. Each sounds once, quietly.
-  const mistakesSoFar = (following.from < words.length ? following.stops : 0) + (recital ? notInText(recital).length : 0)
+  const mistakesSoFar = following.stops + (recital ? notInText(recital).length : 0)
   useEffect(() => {
     if (!isLive || mistakesSoFar <= told.current) {
       return
