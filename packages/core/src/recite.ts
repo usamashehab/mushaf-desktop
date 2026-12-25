@@ -1242,8 +1242,9 @@ function goesPast(words: string[], expected: string[], after: string[]): boolean
   })
 }
 
-// The most words left out going on past the end, for it to be a going on at all.
-const LEFT_OUT = 3
+// How many of the words said past the end must be what the text has there, for them to be a
+// going on, of which the model misheard one: not an ayah that begins as that does.
+const GOING_ON = 0.75
 
 /** Of words said once the text was said to its end, those that are neither what it has `after` it nor of it again. */
 function strayAfter(words: string[], text: string[], after: string[]): string[] {
@@ -1253,9 +1254,10 @@ function strayAfter(words: string[], text: string[], after: string[]): string[] 
     return []
   }
   const on = grade(after, words)
-  const start = on.grades.findIndex(isSaid)
+  const before = on.extras.filter(run => run.at === 0).flatMap(run => run.words)
+  const isGoneOn = isSaid(on.grades[0]) && on.grades.filter(isSaid).length >= (all.length - before.length) * GOING_ON
 
-  return start < 0 || start > LEFT_OUT ? all : on.extras.filter(run => run.at <= start).flatMap(run => run.words)
+  return isGoneOn ? before : all
 }
 
 /**

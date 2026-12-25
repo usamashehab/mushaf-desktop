@@ -76,6 +76,14 @@ describe("an ayah's place in a recital's sound", () => {
     const same = ofAyah(55, 47)
     const begun = takesWith(none, same.words, same.tokens, same.own.slice(0, 2).join(' '), { from: 0, to: 2 }, 0, 2)
     expect(takesWith(begun, same.words, same.tokens, same.own.join(' '), { from: 3, to: 7 }, 2, 4).get(47)).toMatchObject([{ from: 3, to: 7 }])
+    for (const [surah, ayah] of [[40, 64], [37, 38]] as const) {
+      const { words, own, tokens } = ofAyah(surah, ayah)
+      const next = tokens.slice(own.length, own.length * 2)
+      const letters = (some: string[]) => some.join('').length
+      const take = takesWith(none, words, tokens, [...own, ...next].join(' '), { from: 0, to: 10 }, 0, own.length).get(ayah)?.[0]
+      expect(take?.from).toBe(0)
+      expect(take?.to).toBeCloseTo((10 * letters(own)) / letters([...own, ...next]))
+    }
     const ikhlas = ofAyah(112, 1)
     const heard = (more: string) => takesWith(none, ikhlas.words, ikhlas.tokens, `${ikhlas.own.join(' ')} ${more}`, { from: 0, to: 10 }, 0, 4).get(1)?.[0]
     for (const more of ['قل أعوذ برب الفلق', 'الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد']) {

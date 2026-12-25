@@ -25,6 +25,9 @@ const LONG_SILENCE = 3
 /** Before a stretch cut from the last without a pause, which begins with the end of that one. */
 const CUT = '…'
 
+/** How many words of the text were found: one heard as two is one. */
+const covered = (places: { index: number }[]) => new Set(places.map(place => place.index)).size
+
 /**
  * The takes with what a stretch adds: the ayah the reciter was in when it began, at word
  * `came`, up to word `got`, which it brought them to; of `tokens`, the words to recite and
@@ -44,12 +47,12 @@ export function takesWith(takes: Takes, words: ReciteWord[], tokens: string[], t
     const own = placesIn(text, tokens, from, Math.max(from, got))
     const withAfter = got === words.length ? placesIn(text, tokens, from, tokens.length).filter(place => place.index < got) : []
 
-    return withAfter.length >= own.length ? withAfter : own
+    return covered(withAfter) >= covered(own) ? withAfter : own
   }
   // Gone on with from where they were, if that is as much of it as from the ayah's start: a
   // word said there may be the ayah's first one too.
   const [all, goneOn] = [placed(start), placed(came)]
-  const places = goneOn.length >= all.length ? goneOn : all
+  const places = covered(goneOn) >= covered(all) ? goneOn : all
   if (ayah !== undefined && !text.startsWith(CUT) && places.some(place => place.index === start)) {
     next.delete(ayah)
   }
