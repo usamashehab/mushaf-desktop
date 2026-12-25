@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
 use segment::{halves, level, to_mono, Resampler, Segmenter, RATE};
 
@@ -41,23 +41,18 @@ const EARLY_EVERY: usize = RATE as usize * 3 / 4;
 const FEW_WORDS_A_SECOND: f32 = 0.6;
 const FEW_WORDS_SECONDS: f32 = 4.0;
 
-/// On a phone's processor, how much more than the window the model is given to hear, in its
-/// frames of 20 ms, and the least it is given. It is made to hear 30 s, and takes as long
-/// over 5 s as over 30; given only the window and this much silence it is about four times
-/// as fast, and on reciters' recordings wrote the same words but for one or two in a hundred,
-/// in a noisy room. With less it leaves words out.
-const SPARE_FRAMES: usize = 256;
-const LEAST_FRAMES: usize = 512;
-const SPARE_FRAMES_QUICK: usize = 128;
-const LEAST_FRAMES_QUICK: usize = 256;
-const ALL_FRAMES: usize = 1500;
-const SAMPLES_PER_FRAME: usize = RATE as usize / 50;
+/// On a phone's processor, the length the model hears, in its frames of 20 ms: made to hear
+/// 30 s, it takes as long over 5 s as over 30, and this holds the longest window (12 s)
+/// with 3 s to spare; with much less to spare it leaves words out. The encoder downloaded
+/// for a phone (`model::ENCODER`) is made for this length and no other.
+const PHONE_FRAMES: i32 = 768;
 /// A phone has two fast cores; the slow ones only hold them up.
 const PHONE_THREADS: i32 = 2;
 
 /// The speech model, loaded.
 struct Model {
-    context: WhisperContext,
+    /// What it hears with: made once, as making it loads the phone's encoder.
+    state: Mutex<WhisperState>,
     /// On the processor of a phone, where hearing must be made cheap to keep up.
     is_frugal: bool,
 }
@@ -84,13 +79,17 @@ fn has_gpu() -> bool {
 impl Model {
     fn load(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let has_gpu = has_gpu();
+        #[cfg(target_os = "ios")]
+        crate::ios::keep_core_ml_on_the_processor();
         let mut parameters = WhisperContextParameters::default();
         parameters.use_gpu(parameters.use_gpu && has_gpu);
-        let context = WhisperContext::new_with_params(path.as_ref(), parameters)
+        // The encoder beside it, if there is one, is loaded with the state.
+        let state = WhisperContext::new_with_params(path.as_ref(), parameters)
+            .and_then(|context| context.create_state())
             .map_err(|error| format!("the speech model would not load: {error}"))?;
         // `MUSHAF_RECITE_FRUGAL` hears on a computer as a phone does, to test it there.
         let is_frugal = (cfg!(target_os = "ios") && !has_gpu) || std::env::var_os("MUSHAF_RECITE_FRUGAL").is_some();
-        Ok(Self { context, is_frugal })
+        Ok(Self { state: Mutex::new(state), is_frugal })
     }
 }
 
@@ -191,18 +190,9 @@ struct Said {
     words: Vec<(String, f32)>,
 }
 
-/// How many of the model's frames hold a window of `samples`, with some to spare.
-fn frames_to_hear(samples: usize, care: Care) -> usize {
-    let (spare, least) = match care {
-        Care::Quick => (SPARE_FRAMES_QUICK, LEAST_FRAMES_QUICK),
-        Care::Careful => (SPARE_FRAMES, LEAST_FRAMES),
-    };
-    (samples.div_ceil(SAMPLES_PER_FRAME) + spare).next_multiple_of(64).clamp(least, ALL_FRAMES)
-}
-
 /// What the model writes for a window, stretch by stretch.
 fn transcribe(model: &Model, window: &[f32], care: Care) -> Result<Vec<Said>, String> {
-    let mut state = model.context.create_state().map_err(|error| error.to_string())?;
+    let mut state = model.state.lock().map_err(|error| error.to_string())?;
     let strategy = match care {
         // A beam takes a phone twice as long, and on the recordings heard no better.
         _ if model.is_frugal => SamplingStrategy::Greedy { best_of: 1 },
@@ -224,7 +214,7 @@ fn transcribe(model: &Model, window: &[f32], care: Care) -> Result<Vec<Said>, St
     params.set_print_timestamps(false);
     if model.is_frugal {
         params.set_n_threads(PHONE_THREADS);
-        params.set_audio_ctx(frames_to_hear(window.len(), care) as i32);
+        params.set_audio_ctx(PHONE_FRAMES);
     } else {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         params.set_n_threads(threads as i32);
@@ -343,6 +333,9 @@ struct Listening {
     segmenter: Segmenter,
     since_early: usize,
     early_every: usize,
+    /// The window a pause seems to be ending, and what was heard of it, while the pause is
+    /// waited out: if it does end there, it is not heard again.
+    ahead: Option<(Vec<f32>, String)>,
 }
 
 /// The model, as `Listening` uses it: a window to what was heard of it.
@@ -350,7 +343,7 @@ type Hear<'a> = dyn FnMut(&[f32], Care) -> Result<String, String> + 'a;
 
 impl Listening {
     fn new() -> Self {
-        Self { segmenter: Segmenter::new(), since_early: 0, early_every: EARLY_EVERY }
+        Self { segmenter: Segmenter::new(), since_early: 0, early_every: EARLY_EVERY, ahead: None }
     }
 
     /// A window, heard carefully. Heard as too few words for how long it is, the model
@@ -369,6 +362,14 @@ impl Listening {
         Ok(if more * 2 >= words * 3 + 2 { both } else { text })
     }
 
+    /// A window that has ended: as heard ahead, if it is that one, or heard now.
+    fn hear_ended(&mut self, window: &[f32], hear: &mut Hear) -> Result<String, String> {
+        match self.ahead.take() {
+            Some((ahead, text)) if ahead == window => Ok(text),
+            _ => Self::hear_window(window, hear),
+        }
+    }
+
     /// 16 kHz sound in; what to tell the page out.
     fn push(&mut self, samples: &[f32], hear: &mut Hear) -> Result<Vec<Told>, String> {
         self.since_early += samples.len();
@@ -376,9 +377,17 @@ impl Listening {
         let mut told = Vec::new();
         if !windows.is_empty() {
             for window in windows {
-                told.push(Told::Stretch(Self::hear_window(&window, hear)?));
+                told.push(Told::Stretch(self.hear_ended(&window, hear)?));
             }
             self.since_early = 0;
+        } else if let Some(window) = self.segmenter.hushed() {
+            if self.ahead.as_ref().is_none_or(|(ahead, _)| ahead != window) {
+                let window = window.to_vec();
+                let text = Self::hear_window(&window, hear)?;
+                told.push(Told::SoFar(text.clone()));
+                self.ahead = Some((window, text));
+                self.since_early = 0;
+            }
         } else if self.since_early >= self.early_every {
             if let Some(so_far) = self.segmenter.current() {
                 self.since_early = 0;
@@ -395,7 +404,7 @@ impl Listening {
     /// The reciter has stopped: what is left, heard.
     fn finish(&mut self, hear: &mut Hear) -> Result<Vec<Told>, String> {
         Ok(match self.segmenter.finish() {
-            Some(window) => vec![Told::Stretch(Self::hear_window(&window, hear)?)],
+            Some(window) => vec![Told::Stretch(self.hear_ended(&window, hear)?)],
             None => Vec::new(),
         })
     }
@@ -559,16 +568,58 @@ pub fn shut_down<R: Runtime>(app: &AppHandle<R>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{frames_to_hear, strip_special, Care, ALL_FRAMES, RATE};
+    use super::{segment, strip_special, Care, Listening, Told, PHONE_FRAMES, RATE};
 
     #[test]
-    fn a_phone_hears_the_window_and_a_little_more() {
-        let second = RATE as usize;
-        // 8 s are 400 frames; the rest is spare.
-        assert_eq!(frames_to_hear(8 * second, Care::Quick), 576);
-        assert_eq!(frames_to_hear(8 * second, Care::Careful), 704);
-        assert_eq!(frames_to_hear(second / 2, Care::Careful), 512);
-        assert_eq!(frames_to_hear(40 * second, Care::Careful), ALL_FRAMES);
+    fn a_phone_s_model_holds_the_longest_window() {
+        let longest = segment::MAX_FRAMES * segment::FRAME;
+        let held = PHONE_FRAMES as usize * RATE as usize / 50;
+        assert!(held >= longest + 3 * RATE as usize);
+    }
+
+    /// A voice, and a room's quiet, as `Listening` takes them.
+    fn sound(seconds: f32, loud: f32) -> Vec<f32> {
+        (0..(seconds * RATE as f32) as usize).map(|i| loud * (i as f32 * 0.07).sin()).collect()
+    }
+
+    #[test]
+    fn a_window_heard_while_its_pause_is_waited_out_is_not_heard_again() {
+        let mut careful = 0;
+        let mut hear = |_: &[f32], care: Care| {
+            careful += usize::from(care == Care::Careful);
+            Ok("تبارك الذي".to_string())
+        };
+        let mut listening = Listening::new();
+        let mut told = Vec::new();
+        for part in [sound(1.0, 0.0005), sound(2.0, 0.2), sound(1.0, 0.0005)] {
+            // As the mic gives it: a tenth of a second at a time.
+            for chunk in part.chunks(RATE as usize / 10) {
+                told.extend(listening.push(chunk, &mut hear).unwrap());
+            }
+        }
+        assert_eq!(told.last(), Some(&Told::Stretch("تبارك الذي".into())));
+        assert_eq!(told.iter().filter(|told| matches!(told, Told::Stretch(_))).count(), 1);
+        assert_eq!(careful, 1);
+    }
+
+    #[test]
+    fn a_breath_heard_as_a_pause_does_not_stand_for_what_follows_it() {
+        let mut lengths = Vec::new();
+        let mut hear = |window: &[f32], care: Care| {
+            if care == Care::Careful {
+                lengths.push(window.len());
+            }
+            Ok("كلمة كلمة كلمة كلمة كلمة".to_string())
+        };
+        let mut listening = Listening::new();
+        for part in [sound(1.0, 0.0005), sound(2.0, 0.2), sound(0.35, 0.0005), sound(2.0, 0.2), sound(1.0, 0.0005)] {
+            for chunk in part.chunks(RATE as usize / 10) {
+                listening.push(chunk, &mut hear).unwrap();
+            }
+        }
+        // Heard at the breath, and all of it again at the pause.
+        assert_eq!(lengths.len(), 2);
+        assert!(lengths[1] > lengths[0] + 2 * RATE as usize);
     }
 
     #[test]

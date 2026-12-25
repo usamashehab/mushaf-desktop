@@ -379,7 +379,9 @@ runs on the processor alone, so its speed there says nothing of a phone's.
 
 Reciting from memory takes an iPhone 11 or an iPad of its age, or later. On those with an A13,
 whose GPU can't run the speech model, the processor does, given less to hear at a time
-(`is_frugal` in `src/recite/mod.rs`); `.cargo/config.toml` compiles it for that processor.
+(`is_frugal` in `src/recite/mod.rs`): its encoder in Core ML, 88 MB more to download, made by
+`tools/recite-model/encoder.py`, and the rest in whisper.cpp, compiled for that processor by
+`.cargo/config.toml`.
 
 ### Work on the code
 

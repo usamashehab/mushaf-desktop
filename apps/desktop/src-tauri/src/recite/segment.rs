@@ -6,15 +6,17 @@
 pub const RATE: u32 = 16_000;
 
 /// 30 ms.
-const FRAME: usize = 480;
+pub(super) const FRAME: usize = 480;
 /// A pause this long, after enough speech, ends a window.
 const PAUSE_FRAMES: usize = 15;
+/// A pause this long most likely goes on to end the window: time to begin hearing it.
+const HUSH_FRAMES: usize = 8;
 /// Speech a window must hold before a pause ends it, and to be worth hearing at all.
 const MIN_SPEECH_FRAMES: usize = 20;
 const LAST_SPEECH_FRAMES: usize = 8;
 /// A window without a pause is cut at 12 s. The model hears up to 30 s, but it learnt
 /// on single ayahs, and on a longer stretch it leaves out whole phrases.
-const MAX_FRAMES: usize = 400;
+pub(super) const MAX_FRAMES: usize = 400;
 /// Where to cut a long window: its quietest moment in this last stretch, a gap between
 /// words more likely than not.
 const CUT_SEARCH_FRAMES: usize = 167;
@@ -155,6 +157,13 @@ impl Segmenter {
     /// being gathered, heard early so the reciter sees the words as they go.
     pub fn current(&self) -> Option<&[f32]> {
         (self.speech_frames >= MIN_SPEECH_FRAMES).then_some(&self.buffer[..])
+    }
+
+    /// Once the reciter has gone quiet, the window as it will be if the quiet goes on: to be
+    /// heard while the pause is waited out. None while they speak.
+    pub fn hushed(&self) -> Option<&[f32]> {
+        let is_hushed = self.speech_frames >= MIN_SPEECH_FRAMES && self.quiet_frames >= HUSH_FRAMES;
+        is_hushed.then(|| &self.buffer[..(self.loudness.len() - self.quiet_frames + MARGIN_FRAMES) * FRAME])
     }
 
     /// What is left when the reciter stops, if it holds any speech.
@@ -333,6 +342,18 @@ mod tests {
         let windows = segmenter.push(&silence(1.0));
         assert_eq!(windows.len(), 1);
         assert!(segmenter.current().is_none());
+    }
+
+    #[test]
+    fn the_window_is_known_before_its_pause_is_over() {
+        let mut segmenter = Segmenter::new();
+        segmenter.push(&silence(1.0));
+        segmenter.push(&tone(2.0, 0.2));
+        assert!(segmenter.hushed().is_none());
+        assert!(segmenter.push(&silence(0.3)).is_empty());
+        let hushed = segmenter.hushed().expect("gone quiet").to_vec();
+        assert_eq!(segmenter.push(&silence(0.3)), vec![hushed]);
+        assert!(segmenter.hushed().is_none());
     }
 
     #[test]

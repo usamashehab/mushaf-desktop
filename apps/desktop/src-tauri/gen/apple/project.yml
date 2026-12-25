@@ -80,6 +80,7 @@ targets:
       - sdk: AudioToolbox.framework
       - sdk: AVFAudio.framework
       - sdk: CoreGraphics.framework
+      - sdk: CoreML.framework
       - sdk: libc++.tbd
       - sdk: Metal.framework
       - sdk: MetalKit.framework

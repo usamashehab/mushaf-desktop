@@ -18,6 +18,7 @@
 		AD083E9E6CC2BDB71B45752E /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 4CD3EFCB186E3506B9682A74 /* LaunchScreen.storyboard */; };
 		C4F4087D126736B9611B5971 /* libc++.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 098D1B530995C3EC0733D0C6 /* libc++.tbd */; };
 		C557D1056E7018EED189EDF0 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A809F1E8A897DFAEBA054395 /* UIKit.framework */; };
+		D9A836B07B7AD3379375A413 /* CoreML.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D8572F31AC1317BAB61D0D4E /* CoreML.framework */; };
 		D9B99A45FB9492F5B6757B15 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 2FEC7F2E9FB932BE9B32142E /* main.mm */; };
 		E2BEE55B0325CE8B141B8065 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 966A6E86F7D9886FA77E0847 /* MetalKit.framework */; };
 		F38F3DBD3108E58B7BC7BF96 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4F961E78B93D145FDD32BD0C /* AudioToolbox.framework */; };
@@ -51,6 +52,7 @@
 		C1711AC242A561CC5ECC6A17 /* ios.rs */ = {isa = PBXFileReference; path = ios.rs; sourceTree = "<group>"; };
 		C79D0227177D85B824205ECE /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		CD02CC3A7620BD83707CDB8C /* fonts.rs */ = {isa = PBXFileReference; path = fonts.rs; sourceTree = "<group>"; };
+		D8572F31AC1317BAB61D0D4E /* CoreML.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreML.framework; path = System/Library/Frameworks/CoreML.framework; sourceTree = SDKROOT; };
 		DA1B17F531128C3B1BF885DC /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		DD8277FA37CA6E3EF132B25B /* AVFAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFAudio.framework; path = System/Library/Frameworks/AVFAudio.framework; sourceTree = SDKROOT; };
 		E6447AA6808F1662EB2B7CB1 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -69,6 +71,7 @@
 				F38F3DBD3108E58B7BC7BF96 /* AudioToolbox.framework in Frameworks */,
 				8D13F78E578DCA1FC1B3B03F /* AVFAudio.framework in Frameworks */,
 				5B6F6743DAFDF5552049E775 /* CoreGraphics.framework in Frameworks */,
+				D9A836B07B7AD3379375A413 /* CoreML.framework in Frameworks */,
 				C4F4087D126736B9611B5971 /* libc++.tbd in Frameworks */,
 				87C56F28C43A29ECF839E602 /* Metal.framework in Frameworks */,
 				E2BEE55B0325CE8B141B8065 /* MetalKit.framework in Frameworks */,
@@ -161,6 +164,7 @@
 				4F961E78B93D145FDD32BD0C /* AudioToolbox.framework */,
 				DD8277FA37CA6E3EF132B25B /* AVFAudio.framework */,
 				E6447AA6808F1662EB2B7CB1 /* CoreGraphics.framework */,
+				D8572F31AC1317BAB61D0D4E /* CoreML.framework */,
 				DA1B17F531128C3B1BF885DC /* libapp.a */,
 				098D1B530995C3EC0733D0C6 /* libc++.tbd */,
 				F311CCDFD93AD26F9463A6CF /* Metal.framework */,
@@ -192,18 +196,18 @@
 			path = recite;
 			sourceTree = "<group>";
 		};
-		"TEMP_7EF0BF6E-8CB0-4D60-B6B7-BFAAA2E69080" /* x86_64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = x86_64;
-			sourceTree = "<group>";
-		};
-		"TEMP_D3D33135-7CF6-433D-B301-47BB20306D43" /* arm64 */ = {
+		"TEMP_986DF596-A668-454D-9212-327F220903F6" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = arm64;
+			sourceTree = "<group>";
+		};
+		"TEMP_F55FB4AE-F42C-4E09-BFF0-6769BE60D148" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */

@@ -4,12 +4,12 @@
 
 use std::ffi::{c_char, c_int, c_void};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{mpsc, Once, OnceLock};
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{msg_send, sel, MainThreadMarker};
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryPlayAndRecord, AVAudioSessionSetActiveOptions,
@@ -53,6 +53,35 @@ pub fn can_hear() -> Result<(), String> {
     } else {
         Err("this device is too old to hear a recital: it takes an iPhone 11 or later".into())
     }
+}
+
+/// Has Core ML run the speech model's encoder on the processor alone. whisper.cpp asks for
+/// "all" units, and Core ML then takes an A13's Neural Engine, which is five times slower
+/// at it than the processor's matrix unit, and slower still to make ready. whisper.cpp has
+/// no setting for it, so the asking is answered here; nothing else in the app uses Core ML.
+pub fn keep_core_ml_on_the_processor() {
+    type SetUnits = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, isize);
+    static ORIGINAL: OnceLock<SetUnits> = OnceLock::new();
+    unsafe extern "C-unwind" fn processor_only(this: *mut AnyObject, selector: Sel, _units: isize) {
+        /// `MLComputeUnitsCPUOnly`.
+        const CPU_ONLY: isize = 0;
+        if let Some(original) = ORIGINAL.get() {
+            // SAFETY: the method's own implementation, called as it was.
+            unsafe { original(this, selector, CPU_ONLY) }
+        }
+    }
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let Some(method) = AnyClass::get(c"MLModelConfiguration").and_then(|class| class.instance_method(sel!(setComputeUnits:))) else {
+            return;
+        };
+        // SAFETY: both are `-[MLModelConfiguration setComputeUnits:]`, taking an NSInteger;
+        // the original is kept before the new one can be called.
+        unsafe {
+            let _ = ORIGINAL.set(std::mem::transmute::<Imp, SetUnits>(method.implementation()));
+            method.set_implementation(std::mem::transmute::<SetUnits, Imp>(processor_only));
+        }
+    });
 }
 
 /// Asks for the mic, the first time with the system's own dialog; waits for the answer.
