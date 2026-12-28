@@ -2007,38 +2007,26 @@
   justify-content: center;
 }
 
-/* The page number in a small cartouche, as the print has it. */
+/* The page number, bare between two fine strokes: a frame here would compete with a
+   surah's own, when that is the page's last line. */
 .mushaf-page-badge {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  min-width: 2.4em;
-  height: 1.15em;
-  padding: 0 0.6em;
-  border: 0.05em solid var(--frame-stroke);
-  border-radius: 0.6em;
-  background: var(--frame-inner);
-  box-shadow: 0 0 0 0.12em var(--paper), 0 0 0 0.15em var(--frame-stroke);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  line-height: 1;
   color: var(--accent);
 }
 
 .mushaf-page-badge::before,
 .mushaf-page-badge::after {
   content: '';
-  position: absolute;
-  top: 50%;
-  width: 0.28em;
-  height: 0.28em;
-  background: var(--frame-stroke);
-  transform: translateY(-50%) rotate(45deg);
+  width: 0.9em;
+  height: 1px;
+  background: linear-gradient(to left, var(--frame-stroke), transparent);
 }
 
 .mushaf-page-badge::before {
-  right: -0.5em;
-}
-
-.mushaf-page-badge::after {
-  left: -0.5em;
+  transform: scaleX(-1);
 }
 
 .mushaf-chrome {
@@ -2969,7 +2957,7 @@
    the surah's name and the juz. */
 .reader.is-phone .mushaf-quarter {
   top: auto;
-  bottom: 0.9em;
+  bottom: 0.55em;
   right: 0.8em;
   transform: none;
   writing-mode: horizontal-tb;
@@ -2977,6 +2965,7 @@
 }
 
 .reader.is-phone.is-sideways .mushaf-quarter {
+  bottom: 1em;
   font-size: 0.35em;
 }
 

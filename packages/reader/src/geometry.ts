@@ -9,7 +9,8 @@ export const LINES = 15
 const PAD_X = 1.6
 const PAD_Y = 1.1
 const HEAD = 2
-const FOOT = 2
+/** Only the page number: less than the head, so the text gets the room. */
+const FOOT = 1.2
 /** Between facing pages: none, they meet at the spine. */
 export const SPREAD_GAP = 0
 /** The cover round the pages, each side. */
@@ -34,7 +35,7 @@ export interface PageBox {
 export const PAGE_BOX: PageBox = { padX: PAD_X, padY: PAD_Y, head: HEAD, foot: FOOT, pitch: LINE_PITCH }
 
 /** On a phone the screen is the page: no cover or rules round it, only a sliver of margin. */
-const PHONE_BOX = { padX: 0.4, padY: 0, head: 1.6, foot: 1.6 }
+const PHONE_BOX = { padX: 0.4, padY: 0, head: 1.6, foot: 1.15 }
 /** The furthest apart the lines go to fill a tall screen. */
 const PHONE_PITCH_MAX = 2.6
 
